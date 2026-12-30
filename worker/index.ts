@@ -8,10 +8,12 @@ export interface Env {
   PRODUCT_IMAGES: R2Bucket
   AppDatabase: DurableObjectNamespace
   JWT_SECRET: string
+  ADMIN_USERNAME?: string
+  ADMIN_PASSWORD?: string
   RAZORPAY_KEY_ID: string
   RAZORPAY_KEY_SECRET: string
   R2_PUBLIC_URL: string
-  ADMIN_COOKIE_SECRET: string
+  ADMIN_COOKIE_SECRET?: string
   ADMIN_SETUP_TOKEN?: string
   RESEND_API_KEY?: string
   NOTIFICATION_FROM_EMAIL?: string
@@ -821,7 +823,11 @@ app.post('/api/admin/login', async c => {
   const username=String(body?.username||body?.email||'').trim().toLowerCase()
   if(!username||typeof body?.password!=='string'||!body.password)return error(c,'Username and password are required')
   if(!cookieSecret(c))return error(c,'Admin authentication is not configured',503)
-  const user=await db(c.env,'findOne',['adminUsers',{email:username,isActive:true}])||await db(c.env,'findOne',['adminUsers',{username,isActive:true}])
+  let user=await db(c.env,'findOne',['adminUsers',{email:username,isActive:true}])||await db(c.env,'findOne',['adminUsers',{username,isActive:true}])
+  if(!user){
+    await bootstrapAdminFromEnvironment(c.env,username,body.password)
+    user=await db(c.env,'findOne',['adminUsers',{email:username,isActive:true}])||await db(c.env,'findOne',['adminUsers',{username,isActive:true}])
+  }
   if(!user) return error(c,'Invalid credentials',401)
   const valid=await bcryptVerify(body.password,String(user.passwordHash||''))
   if(!valid) return error(c,'Invalid credentials',401)
@@ -833,6 +839,18 @@ app.post('/api/admin/login', async c => {
   setCookie(c,'nila_admin',`${sessionId}.${signature}`,{httpOnly:true,secure:new URL(c.req.url).protocol==='https:',sameSite:'Strict',path:'/',maxAge:28800})
   return ok(c,{email:user.email||user.username,username:user.username||user.email,role:user.role})
 })
+async function bootstrapAdminFromEnvironment(env:Env,username:string,password:string){
+  const configuredUsername=String(env.ADMIN_USERNAME||'').trim().toLowerCase()
+  const configuredPassword=env.ADMIN_PASSWORD||''
+  const passwordBytes=new TextEncoder().encode(configuredPassword).length
+  const commonPasswords=new Set(['password123!','password123','admin12345678','qwerty123456','letmein123456','welcome12345'])
+  if(username!==configuredUsername||password!==configuredPassword||!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(configuredUsername)||passwordBytes<12||passwordBytes>72||commonPasswords.has(configuredPassword.toLowerCase()))return
+  if(await db(env,'findOne',['adminUsers',{}]))return
+  const {hash}=await import('bcryptjs')
+  const now=new Date().toISOString()
+  const user={_id:crypto.randomUUID(),username:configuredUsername,role:'Administrator',passwordHash:await hash(configuredPassword,12),sessionVersion:0,isActive:true,createdAt:now,updatedAt:now}
+  await db(env,'createInitialAdmin',['adminUsers',user])
+}
 async function bcryptVerify(password:string,hash:string){const { compare }=await import('bcryptjs');return compare(password,hash)}
 app.post('/api/admin/logout',async c=>{const session=c.get('adminSession');if(session?._id)await db(c.env,'deleteOne',['adminSessions',{_id:session._id}]);deleteCookie(c,'nila_admin',{path:'/'});return ok(c,{success:true})})
 app.get('/api/admin/me',async c=>{const user=c.get('adminUser');return ok(c,{authenticated:true,username:user.username||user.email,role:user.role||'Administrator'})})
