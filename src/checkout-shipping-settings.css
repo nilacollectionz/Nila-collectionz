@@ -1,0 +1,159 @@
+.ship-settings{display:grid;gap:20px;width:100%;min-width:0;color:#211810}
+.ship-heading{display:flex;align-items:center;gap:16px;min-width:0}
+.ship-heading-icon{width:54px;height:54px;flex:0 0 54px;display:grid;place-items:center;border-radius:14px;background:#F8EDDF;color:#895735}
+.ship-heading-copy{min-width:0;flex:1}
+.ship-heading h2,.ship-card h3{margin:0;color:#211810;font-family:"Cormorant Garamond","Playfair Display",Georgia,serif;font-weight:600}
+.ship-heading h2{font-size:30px;line-height:1.05}
+.ship-heading p,.ship-card-title p,.ship-rate-card-heading p{margin:6px 0 0;color:#82766A;font-size:14px;line-height:1.45}
+.ship-refresh,.ship-primary{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:0 17px;border-radius:9px;font-family:inherit;font-size:13px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.ship-refresh{border:1px solid #E4D9CB;background:#FFFCF8;color:#3F2B1D}
+.ship-refresh:hover:not(:disabled){background:#F8EDDF;border-color:#D7C2AE}
+.ship-primary{border:1px solid #895735;background:#895735;color:#fff}
+.ship-primary:hover:not(:disabled){border-color:#704529;background:#704529}
+.ship-primary:disabled,.ship-refresh:disabled{opacity:.55;cursor:not-allowed}
+.ship-tabs{display:flex;gap:10px}
+.ship-tabs button{min-height:48px;display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:0 20px;border:1px solid #E4D9CB;border-radius:10px;background:#F8EDDF;color:#3F2B1D;font-family:inherit;font-size:14px;font-weight:600;line-height:1;cursor:pointer;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.ship-tabs button.active{border-color:#895735;background:#895735;color:#fff}
+.ship-tabs button:focus-visible,.ship-refresh:focus-visible,.ship-primary:focus-visible,.ship-rate-entry input:focus-visible,.ship-calculator-fields input:focus-visible,.ship-calculator-fields select:focus-visible{outline:2px solid #A76E45;outline-offset:2px}
+.ship-content-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:start;gap:22px;width:100%;min-width:0}
+.ship-card{min-width:0;border:1px solid #E4D9CB;border-radius:15px;background:#FFFCF8;box-shadow:0 7px 20px rgba(58,38,22,.045);padding:22px}
+.ship-rate-card-heading{position:relative;display:flex;min-height:72px;align-items:flex-start;justify-content:space-between;margin-bottom:16px;padding-right:136px}
+.ship-rate-card-heading h3,.ship-card-title h3,.ship-example-heading h3{font-size:25px;line-height:1.1}
+.ship-parcel-illustration{position:absolute;top:-7px;right:0;width:132px;height:80px}
+.ship-courier-list{display:grid;gap:16px}
+.ship-courier-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.82fr);align-items:center;gap:20px;min-height:110px;padding:18px 20px;border:1px solid #E4D9CB;border-radius:12px}
+.ship-courier-row.st-row{border-color:#E4C8A8;background:#F8EDDF}
+.ship-courier-row.post-row{background:#FFFCF8}
+.ship-courier-identity{display:grid;grid-template-columns:52px minmax(0,1fr);align-items:center;gap:14px;min-width:0}
+.ship-courier-icon{width:52px;height:48px;display:grid;place-items:center;color:#895735}
+.st-row .ship-courier-icon{color:#A76837}
+.ship-india-post-logo{width:55px;height:42px;display:block;object-fit:contain}
+.ship-courier-copy{display:grid;gap:4px;min-width:0}
+.ship-courier-copy strong{color:#211810;font-family:"Cormorant Garamond","Playfair Display",Georgia,serif;font-size:22px;font-weight:600;line-height:1.1}
+.ship-courier-copy small{color:#62564B;font-size:12px;line-height:1.3}
+.ship-rate-entry{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:12px;min-width:0}
+.ship-rate-label{color:#62564B;font-size:12px;white-space:nowrap}
+.ship-rate-control{height:50px;min-width:0;display:flex;align-items:center;gap:9px;padding:0 13px;border:1px solid #DCCDBD;border-radius:9px;background:#fff;color:#211810;box-shadow:0 1px 2px rgba(40,25,12,.025)}
+.ship-rate-control:focus-within{border-color:#A76E45;box-shadow:0 0 0 2px rgba(137,87,53,.12)}
+.ship-rate-control.invalid{border-color:#B5473B}
+.ship-rate-currency,.ship-rate-unit{flex:0 0 auto;color:#66594E;font-size:15px;font-weight:600;white-space:nowrap}
+.ship-rate-entry input{width:100%;min-width:0;height:100%;padding:0;border:0;outline:0;background:transparent;color:#211810;font-family:"Times New Roman",Times,serif;font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.ship-rate-entry input::-webkit-inner-spin-button,.ship-rate-entry input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.ship-rate-entry input[type=number]{appearance:textfield;-moz-appearance:textfield}
+.ship-rate-unit{font-size:14px;letter-spacing:0}
+.ship-rate-error{grid-column:2;color:#A9362B;font-size:11px;line-height:1.25}
+.ship-rate-footer{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;margin-top:18px}
+.ship-rate-note{min-height:54px;display:flex;align-items:flex-start;gap:10px;margin:0;padding:12px 13px;border:1px solid #F0DFC9;border-radius:9px;background:#F8EDDF;color:#5E4937;font-size:12px;line-height:1.5}
+.ship-rate-note svg{flex:0 0 auto;margin-top:1px;color:#895735}
+.ship-rate-footer .ship-primary{min-height:48px;padding:0 18px;font-size:13px}
+.ship-rate-status{min-height:218px;display:flex;align-items:center;justify-content:center;gap:10px;color:#82766A;font-size:13px}
+.ship-rate-status-error{flex-direction:column;gap:8px;color:#8E4138}
+.ship-rate-status-error button{border:0;background:transparent;color:#895735;font-family:inherit;font-size:13px;font-weight:600;text-decoration:underline;cursor:pointer}
+.ship-loading-spinner{width:20px;height:20px;border:2px solid #E4D9CB;border-top-color:#895735;border-radius:50%;animation:ship-spin .8s linear infinite}
+.ship-side-column{display:grid;gap:16px;min-width:0}
+.ship-how-card{padding:20px}
+.ship-card-title{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.ship-card-title p{margin-top:5px}
+.ship-side-title-icon{width:32px;height:32px;flex:0 0 32px;display:grid;place-items:center;border-radius:9px;background:#F8EDDF;color:#895735}
+.ship-card-title h3,.ship-example-heading h3{font-size:21px}
+.ship-steps{position:relative;display:grid;gap:11px;margin:0;padding:0;list-style:none}
+.ship-steps::before{position:absolute;top:15px;bottom:15px;left:13px;width:1px;background:#E4D9CB;content:""}
+.ship-steps li{position:relative;display:grid;grid-template-columns:27px minmax(0,1fr);align-items:center;gap:10px;color:#4D4035;font-size:13px;line-height:1.4}
+.ship-step-number{z-index:1;width:27px;height:27px;display:grid;place-items:center;border-radius:50%;background:#895735;color:#fff;font-family:"Times New Roman",Times,serif;font-size:14px;font-weight:700}
+.ship-example-divider{height:1px;margin:18px 0 14px;background:#EDE5DA}
+.ship-example-heading{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+.ship-example-heading .ship-side-title-icon{width:29px;height:29px;flex-basis:29px;border-radius:8px}
+.ship-example-heading h3{margin:0}
+.ship-example-status{margin-left:auto;color:#82766A;font-size:10px;text-align:right}
+.ship-example-status.is-preview{color:#895735;font-weight:700}
+.ship-example-table-wrap{width:100%;overflow:hidden;border:1px solid #E8DED2;border-radius:9px}
+.ship-example-table{width:100%;min-width:0;border-collapse:collapse;table-layout:fixed;font-size:11px}
+.ship-example-table th,.ship-example-table td{height:35px;padding:7px 6px;border-right:1px solid #E8DED2;border-bottom:1px solid #E8DED2;text-align:center}
+.ship-example-table th:last-child,.ship-example-table td:last-child{border-right:0}
+.ship-example-table tbody tr:last-child td{border-bottom:0}
+.ship-example-table thead th{background:#F8EDDF;color:#554333;font-size:10px;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
+.ship-example-table td{color:#30251C;white-space:nowrap}
+.ship-number{font-family:"Times New Roman",Times,serif;font-variant-numeric:tabular-nums}
+.ship-calculator-card{min-height:250px}
+.ship-calculator-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:16px}
+.ship-calculator-fields label{display:grid;gap:7px;color:#62564B;font-size:12px;font-weight:600}
+.ship-calculator-fields input,.ship-calculator-fields select{width:100%;height:48px;min-width:0;border:1px solid #DCCDBD;border-radius:9px;background:#fff;padding:0 13px;color:#211810;font-family:inherit;font-size:14px}
+.ship-calculator-fields input{font-family:"Times New Roman",Times,serif;font-size:17px;font-variant-numeric:tabular-nums}
+.ship-calculator-fields input::-webkit-inner-spin-button,.ship-calculator-fields input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.ship-calculator-fields input[type=number]{appearance:textfield;-moz-appearance:textfield}
+.ship-calculate-button{grid-column:1/-1;justify-self:start;min-width:145px}
+.ship-calculation-result{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:20px;padding:15px;border:1px solid #E4D9CB;border-radius:11px;background:#FAF6EF}
+.ship-calculation-result>div{display:grid;gap:8px;align-content:center;min-width:0}
+.ship-calculation-result span{color:#82766A;font-size:11px;line-height:1.3}
+.ship-calculation-result strong{color:#211810;font-size:16px}
+.ship-calculation-result .ship-calculation-charge{padding-left:14px;border-left:1px solid #E4D9CB}
+.ship-calculation-result .ship-calculation-charge strong{color:#895735;font-size:23px}
+@keyframes ship-spin{to{transform:rotate(360deg)}}
+@media(max-width:1120px){
+ .ship-content-layout{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
+ .ship-card{padding:18px}
+ .ship-courier-row{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px}
+ .ship-rate-entry{grid-template-columns:90px minmax(0,1fr)}
+ .ship-rate-error{grid-column:2}
+ .ship-rate-footer{grid-template-columns:minmax(0,1fr)}
+ .ship-rate-footer .ship-primary{justify-self:end}
+}
+@media(max-width:850px){
+ .ship-content-layout{grid-template-columns:minmax(0,1fr)}
+ .ship-courier-row{grid-template-columns:minmax(0,1fr) minmax(250px,.9fr);gap:16px;padding:18px}
+ .ship-rate-entry{grid-template-columns:max-content minmax(0,1fr)}
+ .ship-rate-footer{grid-template-columns:minmax(0,1fr) auto}
+ .ship-rate-footer .ship-primary{justify-self:auto}
+ .ship-side-column{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:560px){
+ .ship-settings{gap:16px}
+ .ship-heading{gap:11px}
+ .ship-heading-icon{width:42px;height:42px;flex-basis:42px;border-radius:11px}
+ .ship-heading-icon svg{width:25px;height:25px}
+ .ship-heading h2{font-size:24px}
+ .ship-heading p{font-size:12px}
+ .ship-refresh{width:42px;height:42px;min-height:42px;padding:0;font-size:0}
+ .ship-refresh svg{width:17px;height:17px}
+ .ship-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ .ship-tabs button{min-height:44px;gap:7px;padding:0 9px;font-size:12px}
+ .ship-tabs button svg{width:15px;height:15px;flex:0 0 auto}
+ .ship-content-layout{gap:14px}
+ .ship-card{padding:16px;border-radius:13px}
+ .ship-rate-card-heading{min-height:64px;margin-bottom:13px;padding-right:90px}
+ .ship-rate-card-heading h3{font-size:23px}
+ .ship-rate-card-heading p{font-size:12px}
+ .ship-parcel-illustration{top:0;width:84px;height:60px}
+ .ship-courier-list{gap:12px}
+ .ship-courier-row{grid-template-columns:minmax(0,1fr);gap:12px;min-height:0;padding:16px}
+ .ship-courier-identity{grid-template-columns:46px minmax(0,1fr);gap:11px}
+ .ship-courier-icon{width:46px;height:42px}
+ .ship-courier-icon>svg:not(.ship-india-post-logo){width:30px;height:30px}
+ .ship-india-post-logo{width:50px;height:38px}
+ .ship-courier-copy strong{font-size:20px}
+ .ship-rate-entry{grid-template-columns:minmax(0,1fr);gap:6px}
+ .ship-rate-label{font-size:11px}
+ .ship-rate-control{height:49px;gap:8px;padding:0 12px}
+ .ship-rate-entry input{font-size:18px}
+ .ship-rate-unit{font-size:13px}
+ .ship-rate-error{grid-column:1}
+ .ship-rate-footer{grid-template-columns:minmax(0,1fr);gap:12px;margin-top:14px}
+ .ship-rate-note{min-height:0;padding:10px;font-size:11px}
+ .ship-rate-footer .ship-primary{width:100%;min-height:46px}
+ .ship-rate-status{min-height:160px}
+ .ship-how-card{padding:16px}
+ .ship-example-heading{gap:7px}
+ .ship-example-heading h3{font-size:19px}
+ .ship-example-status{font-size:9px}
+ .ship-example-table th,.ship-example-table td{padding:7px 4px;font-size:10px}
+ .ship-example-table thead th{font-size:9px}
+ .ship-calculator-fields{grid-template-columns:minmax(0,1fr)}
+ .ship-calculate-button{grid-column:1;width:100%}
+ .ship-calculation-result{grid-template-columns:minmax(0,1fr);gap:11px;padding:13px}
+ .ship-calculation-result>div{grid-template-columns:1fr auto;align-items:center}
+ .ship-calculation-result .ship-calculation-charge{padding:10px 0 0;border-top:1px solid #E4D9CB;border-left:0}
+}
+@media(prefers-reduced-motion:reduce){
+ .ship-refresh,.ship-primary,.ship-tabs button{transition:none}
+ .ship-loading-spinner{animation:none}
+}

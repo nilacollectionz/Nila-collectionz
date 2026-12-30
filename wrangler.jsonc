@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nila-collectionz",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application" },
+  "r2_buckets": [{ "binding": "PRODUCT_IMAGES", "bucket_name": "nila-collectionz-product-images" }],
+  "durable_objects": { "bindings": [{ "name": "AppDatabase", "class_name": "AppDatabase" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AppDatabase"] }],
+  "vars": { "R2_PUBLIC_URL": "https://images.example.com" }
+}
