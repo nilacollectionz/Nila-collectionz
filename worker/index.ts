@@ -3,6 +3,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { DurableObject } from 'cloudflare:workers'
 import { calculateTotalWeightGrams, calculateWeightShippingCharge, isIndianState, isNonNegativeInteger, isPinCode, isPositiveInteger, isShippingPartner, isShippingPartnerAvailableInState, type IndianState, type ShippingPartner } from './shipping.js'
 import { DEFAULT_POLICY_SUPPORT, POLICY_DEFINITIONS, POLICY_IDS, POLICY_EFFECTIVE_DATE, POLICY_VERSION, type PolicySupportSettings } from '../src/policy-content.js'
+import { normalizeIndianMobile } from '../src/indian-mobile.js'
 
 export interface Env {
   ASSETS: Fetcher
@@ -26,13 +27,6 @@ type AdminUserRecord={_id:string;email?:string;username?:string;role?:string;pas
 type AdminSessionRecord={_id:string;adminUserId:string;sessionVersion:number;expiresAt:number}
 const app = new Hono<{ Bindings: Bindings; Variables:{adminUser:AdminUserRecord;adminSession:AdminSessionRecord} }>()
 
-const normalizeIndianMobile=(value:unknown):string|null=>{
-  let digits=String(value??'').trim().replace(/\D/g,'')
-  if(digits.startsWith('0091')&&digits.length===14)digits=digits.slice(4)
-  else if(digits.startsWith('91')&&digits.length===12)digits=digits.slice(2)
-  else if(digits.startsWith('0')&&digits.length===11)digits=digits.slice(1)
-  return /^[6-9]\d{9}$/.test(digits)?`+91${digits}`:null
-}
 const normalizeEmail=(value:unknown)=>String(value??'').trim().toLowerCase()
 const sameText=(left:unknown,right:unknown)=>String(left??'').trim().toLocaleLowerCase()===String(right??'').trim().toLocaleLowerCase()
 

@@ -5,6 +5,7 @@ import { DEFAULT_BANNER_SLIDES, type BannerSlide } from './banner-slides'
 import { COLLECTION_CATEGORIES, normalizeCategoryImages, type CategoryImage } from './collection-categories'
 import GlobalSearch from './GlobalSearch'
 import { isIndianState, isStCourierAvailableInState } from './indian-states'
+import { normalizeIndianMobile } from './indian-mobile'
 import SearchableStateDropdown from './SearchableStateDropdown'
 import { normalizeProductSearchQuery, productMatchesSearch } from './product-search'
 import './App.css'
@@ -397,7 +398,9 @@ const DELIVERY_METHODS:DeliveryMethod[]=['ST Courier','India Post']
 const formatShippingINR=(paise:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:paise%100===0?0:2,maximumFractionDigits:2}).format(paise/100)
 const checkoutAddressIsValid=(form:HTMLFormElement|null,state:string)=>{
  if(!form||!isIndianState(state))return false
- return Array.from(form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input:not([name="deliveryMethod"]):not([name="policyAccepted"]),select,textarea')).every(control=>control.checkValidity())
+ const phone=form.querySelector<HTMLInputElement>('input[name="phone"]')
+ if(!phone||!normalizeIndianMobile(phone.value))return false
+ return Array.from(form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input:not([name="deliveryMethod"]):not([name="policyAccepted"]):not([name="phone"]),select,textarea')).every(control=>control.checkValidity())
 }
 function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}){
  const {notify}=useAdminToasts()
@@ -460,7 +463,7 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
   if(submitInProgress.current)return
   if(!policyAccepted){setPolicyError('Please review and accept all four website policies before payment.');return}
   const form=event.currentTarget
-  const validAddress=form.checkValidity()&&isIndianState(shippingState)
+  const validAddress=checkoutAddressIsValid(form,shippingState)
   setAddressValid(validAddress)
   if(!validAddress){notify('warning','Complete the required address fields and select a delivery method.','Checkout details required');return}
   if(!currentQuote||!deliveryMethod){notify('warning','Choose a delivery method and wait for its shipping quote.','Shipping quote required');return}
@@ -585,7 +588,7 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
     <div className="checkout-section-heading"><span>01</span><div><h2>Customer &amp; Shipping Address</h2><p>Where should we send your order?</p></div></div>
     <div className="checkout-fields">
      <label className="checkout-field checkout-field-full">Full Name<input required name="name" autoComplete="name" placeholder="Enter your full name"/></label>
-     <label className="checkout-field">Phone Number<input required name="phone" type="tel" pattern="[0-9]{10}" autoComplete="tel" placeholder="10-digit mobile number"/></label>
+     <label className="checkout-field">Phone Number<input required name="phone" type="tel" autoComplete="tel" placeholder="Mobile number, with or without +91"/></label>
      <label className="checkout-field">Email (optional)<input type="email" name="email" autoComplete="email" placeholder="you@example.com"/></label>
      <label className="checkout-field checkout-field-full">House / Flat &amp; Street Address<textarea required name="address" autoComplete="street-address" placeholder="House number, building and street"/></label>
      <label className="checkout-field">Landmark (optional)<input name="landmark" placeholder="Near a known location"/></label>
