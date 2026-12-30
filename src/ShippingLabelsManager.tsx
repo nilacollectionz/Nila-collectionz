@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock3, Eye, FilterX, MoreHorizontal, PackageCheck, Printer, RefreshCw, Search } from 'lucide-react'
-import { ShippingLabelPreview, senderFromSettings, type SenderAddress, type ShippingLabelOrder } from './ShippingLabels'
+import { LABELS_PER_PAGE, ShippingLabelPreview, senderFromSettings, shippingLabelPages, type SenderAddress, type ShippingLabelOrder } from './ShippingLabels'
 import { useAdminToasts } from './useAdminToasts'
 import './shipping-labels-management.css'
 
@@ -46,6 +46,10 @@ function statusLabel(status:PrintStatus){
  return status==='not_printed'?'Not Printed':status==='printed'?'Printed':'Reprinted'
 }
 
+function hasSavedCourier(order:ShippingLabelOrder){
+ return [order.deliveryPartner,order.shippingSnapshot?.deliveryPartner,order.courierName].some(value=>typeof value==='string'&&value.trim().length>0)
+}
+
 function ShippingLabelsManager({active}:{active:boolean}){
  const {notify}=useAdminToasts()
  const [status,setStatus]=useState<PrintStatus>('not_printed')
@@ -61,6 +65,7 @@ function ShippingLabelsManager({active}:{active:boolean}){
  const [error,setError]=useState('')
  const [selected,setSelected]=useState<Map<string,ShippingLabelRecord>>(new Map())
  const [previewOrders,setPreviewOrders]=useState<ShippingLabelRecord[]>([])
+ const [labelsPerSheet,setLabelsPerSheet]=useState(LABELS_PER_PAGE)
  const [sender,setSender]=useState<SenderAddress>(()=>senderFromSettings(null))
  const [menuOrderId,setMenuOrderId]=useState('')
  const menuRef=useRef<HTMLDivElement>(null)
@@ -156,6 +161,7 @@ function ShippingLabelsManager({active}:{active:boolean}){
  },[menuOrderId])
 
  const selectedOrders=Array.from(selected.values())
+ const selectedSheetCount=shippingLabelPages(selectedOrders,labelsPerSheet,sender).length
  const pageIds=result.items.map(item=>item._id)
  const allPageSelected=pageIds.length>0&&pageIds.every(id=>selected.has(id))
  const somePageSelected=pageIds.some(id=>selected.has(id))
@@ -175,10 +181,29 @@ function ShippingLabelsManager({active}:{active:boolean}){
   if(orderStatus)query.set('orderStatus',orderStatus)
   return api<{orderIds:string[];total:number}>(`/api/admin/shipping-labels?${query}`)
  }
- const fetchRecords=async(orderIds:string[])=>{
+ const fetchRecords=async(orderIds:string[],resolveMissingCourier=false)=>{
   if(!orderIds.length)return[]
   const data=await api<{items:ShippingLabelRecord[]}>('/api/admin/shipping-labels/selected',{method:'POST',body:JSON.stringify({orderIds})})
-  return data.items
+  if(!resolveMissingCourier)return data.items
+  const missingCourier=data.items.filter(record=>!hasSavedCourier(record))
+  if(!missingCourier.length)return data.items
+  const fullOrders:ShippingLabelOrder[]=[]
+  for(let offset=0;offset<missingCourier.length;offset+=20){
+   const batch=missingCourier.slice(offset,offset+20)
+   fullOrders.push(...await Promise.all(batch.map(record=>api<ShippingLabelOrder>(`/api/admin/orders/${encodeURIComponent(record.orderNumber||record._id)}`))))
+  }
+  const detailsById=new Map(missingCourier.map((record,index)=>[record._id,fullOrders[index]]))
+  return data.items.map(record=>{
+   const detail=detailsById.get(record._id)
+   if(!detail)return record
+   const savedValue=(current?:string,fallback?:string)=>current?.trim()?current:fallback||''
+   return{
+    ...record,
+    deliveryPartner:savedValue(record.deliveryPartner,detail.deliveryPartner),
+    courierName:savedValue(record.courierName,detail.courierName),
+    shippingSnapshot:{...record.shippingSnapshot,deliveryPartner:savedValue(record.shippingSnapshot?.deliveryPartner,detail.shippingSnapshot?.deliveryPartner)}
+   }
+  })
  }
  const selectFiltered=async(printStatus:PrintStatus)=>{
   setBusy(true);setError('')
@@ -197,7 +222,7 @@ function ShippingLabelsManager({active}:{active:boolean}){
  const reload=()=>{void load()}
  const openPreview=async(records:ShippingLabelRecord[])=>{
   setBusy(true);setError('')
-  try{setPreviewOrders(await fetchRecords(records.map(record=>record._id)))}
+  try{setPreviewOrders(await fetchRecords(records.map(record=>record._id),true))}
   catch(reason){notify('error',reason instanceof Error?reason.message:'Unable to refresh selected orders.')}
   finally{setBusy(false);setMenuOrderId('')}
  }
@@ -205,7 +230,7 @@ function ShippingLabelsManager({active}:{active:boolean}){
   if(!records.length){notify('info','No unprinted selected labels remain.');return}
   setBusy(true);setError('')
   try{
-   const fresh=await fetchRecords(records.map(record=>record._id))
+   const fresh=await fetchRecords(records.map(record=>record._id),true)
    updateSelection(fresh,true)
    if(!allowReprint&&fresh.some(record=>record.shippingLabelPrintCount>0)){
     setReprintOrders(fresh)
@@ -281,7 +306,7 @@ function ShippingLabelsManager({active}:{active:boolean}){
    <button type="button" className="shipping-manager-reset" disabled={!hasFilters} onClick={clearFilters}><FilterX aria-hidden="true"/>Reset Filters</button>
   </div>
   {error&&<div className="shipping-manager-error" role="alert"><CircleAlert aria-hidden="true"/><span>{error}</span></div>}
-  {selected.size>0&&<div className="shipping-selection-toolbar"><div><strong>{selected.size} selected · {Math.ceil(selected.size/5)} A4 sheet{Math.ceil(selected.size/5)===1?'':'s'}</strong><span>Selections are kept when changing pages and filters.</span></div><div><button type="button" disabled={busy} onClick={()=>void selectFiltered(status)}>Select All Filtered Orders</button><button type="button" disabled={busy} onClick={()=>void selectFiltered('not_printed')}>Select Unprinted</button><button type="button" onClick={()=>setSelected(new Map())}>Clear Selection</button><button type="button" className="primary" disabled={busy||!selected.size} onClick={onPrintClick}><Printer aria-hidden="true"/>Print Labels</button></div></div>}
+  {selected.size>0&&<div className="shipping-selection-toolbar"><div><strong>{selected.size} selected · {selectedSheetCount} A4 sheet{selectedSheetCount===1?'':'s'}</strong><span>Selections are kept when changing pages and filters.</span></div><div><button type="button" disabled={busy} onClick={()=>void selectFiltered(status)}>Select All Filtered Orders</button><button type="button" disabled={busy} onClick={()=>void selectFiltered('not_printed')}>Select Unprinted</button><button type="button" onClick={()=>setSelected(new Map())}>Clear Selection</button><button type="button" className="primary" disabled={busy||!selected.size} onClick={onPrintClick}><Printer aria-hidden="true"/>Print Labels</button></div></div>}
   <div className="shipping-manager-table-scroll"><table className="shipping-manager-table"><thead><tr>
    <th className="shipping-manager-checkbox"><input ref={headerCheckboxRef} type="checkbox" aria-label="Select all eligible labels on this page" checked={allPageSelected} onChange={()=>updateSelection(result.items,!allPageSelected)} disabled={!result.items.length||loading||busy}/></th>
    <th>Order ID</th><th>Customer</th><th>PIN Code</th><th>Order Date</th><th>Print Status</th><th>Last Printed</th><th>Print Count</th><th>Actions</th>
@@ -310,7 +335,7 @@ function ShippingLabelsManager({active}:{active:boolean}){
    })}
   </tbody></table></div>
   <div className="shipping-manager-pagination"><span>Showing {result.total?((result.page-1)*result.pageSize)+1:0}–{Math.min(result.page*result.pageSize,result.total)} of {result.total} labels</span><div><button type="button" aria-label="Previous page" disabled={page<=1||loading} onClick={()=>setPage(value=>Math.max(1,value-1))}><ChevronLeft/></button><span>Page {page} of {result.totalPages}</span><button type="button" aria-label="Next page" disabled={page>=result.totalPages||loading} onClick={()=>setPage(value=>Math.min(result.totalPages,value+1))}><ChevronRight/></button></div></div>
-  <ShippingLabelPreview open={previewOrders.length>0} orders={previewOrders} sender={sender} onClose={()=>setPreviewOrders([])} onPrintDialogClosed={handlePrintDialogClosed} onInvalidRemoved={valid=>{const validRecords=valid as ShippingLabelRecord[];const validIds=new Set(validRecords.map(record=>record._id));setSelected(current=>new Map(Array.from(current).filter(([id])=>validIds.has(id))));setPreviewOrders(validRecords)}}/>
+  <ShippingLabelPreview open={previewOrders.length>0} orders={previewOrders} sender={sender} labelsPerPage={labelsPerSheet} onLabelsPerPageChange={setLabelsPerSheet} onClose={()=>setPreviewOrders([])} onPrintDialogClosed={handlePrintDialogClosed} onInvalidRemoved={valid=>{const validRecords=valid as ShippingLabelRecord[];const validIds=new Set(validRecords.map(record=>record._id));setSelected(current=>new Map(Array.from(current).filter(([id])=>validIds.has(id))));setPreviewOrders(validRecords)}}/>
   {reprintWarning&&<div className="shipping-manager-modal-backdrop"><section className="shipping-manager-modal" role="dialog" aria-modal="true" aria-labelledby="shipping-reprint-title"><h2 id="shipping-reprint-title">Already printed labels</h2><p>{reprintOrders.filter(order=>order.shippingLabelPrintCount>0).length} of the selected shipping labels have already been printed. Do you want to print them again?</p><div><button type="button" onClick={()=>setReprintWarning(false)}>Cancel</button><button type="button" className="primary" onClick={()=>{setReprintWarning(false);void startPrint(reprintOrders.filter(order=>order.shippingLabelPrintCount===0))}}>Print Unprinted Only</button><button type="button" className="primary" onClick={()=>{setReprintWarning(false);void startPrint(reprintOrders,true)}}>Reprint All Selected</button></div></section></div>}
   {confirmOpen&&pendingPrint&&<div className="shipping-manager-modal-backdrop"><section className="shipping-manager-modal shipping-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="shipping-confirm-title">
    <h2 id="shipping-confirm-title">Confirm Printing</h2><p>Were all selected shipping labels printed successfully?</p>

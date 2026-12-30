@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { DurableObject } from 'cloudflare:workers'
-import { isIndianState, isNonNegativeInteger, isPinCode, isPositiveInteger, isShippingPartner, isShippingPartnerAvailableInState, type IndianState, type ShippingPartner } from './shipping.js'
+import { calculateTotalWeightGrams, calculateWeightShippingCharge, isIndianState, isNonNegativeInteger, isPinCode, isPositiveInteger, isShippingPartner, isShippingPartnerAvailableInState, type IndianState, type ShippingPartner } from './shipping.js'
+import { DEFAULT_POLICY_SUPPORT, POLICY_DEFINITIONS, POLICY_IDS, POLICY_EFFECTIVE_DATE, POLICY_VERSION, type PolicySupportSettings } from '../src/policy-content.js'
 
 export interface Env {
   ASSETS: Fetcher
@@ -12,6 +13,7 @@ export interface Env {
   ADMIN_PASSWORD?: string
   RAZORPAY_KEY_ID: string
   RAZORPAY_KEY_SECRET: string
+  RAZORPAY_WEBHOOK_SECRET?: string
   R2_PUBLIC_URL: string
   ADMIN_COOKIE_SECRET?: string
   ADMIN_SETUP_TOKEN?: string
@@ -426,17 +428,32 @@ export class AppDatabase extends DurableObject<Env> {
       }
       case 'migrateShippingRates': {
         const current=documents.find((document:any)=>String(document._id)==='primary')
-        if(!current||current.rateUnit==='per-saree'){
+        if(!current||current.rateUnit==='per-kg'){
           result=current||null
           break
         }
-        const legacyRates=current.rates??current.ratesPerKgPaise
-        const migrated={...current,_id:'primary',rateUnit:'per-saree',rateConfigurationVersion:2,ratesPerSareePaise:payload.args[1],shippingRateMigratedAt:new Date().toISOString(),updatedAt:new Date().toISOString()}
+        const now=new Date().toISOString()
+        const migrated:any={...current,_id:'primary',rateUnit:'per-kg',rateConfigurationVersion:3,ratesPerKgPaise:payload.args[1],updatedAt:now}
+        if(current.rateUnit!=='per-kg')migrated.shippingRateMigratedAt=now
         delete migrated.rates
-        delete migrated.ratesPerKgPaise
-        if(legacyRates!==undefined)migrated.legacyWeightRates=legacyRates
+        delete migrated.ratesPerSareePaise
+        delete migrated.legacyWeightRates
         this.ctx.storage.sql.exec('UPDATE documents SET data = ? WHERE collection = ? AND id = ?',JSON.stringify(migrated),collectionName,'primary')
         result=migrated
+        break
+      }
+      case 'setShippingRates': {
+        const current=documents.find((document:any)=>String(document._id)==='primary')
+        if(!current){
+          result=null
+          break
+        }
+        const updated:any={...current,rateUnit:'per-kg',rateConfigurationVersion:3,ratesPerKgPaise:payload.args[1],updatedAt:new Date().toISOString()}
+        delete updated.rates
+        delete updated.ratesPerSareePaise
+        delete updated.legacyWeightRates
+        this.ctx.storage.sql.exec('UPDATE documents SET data = ? WHERE collection = ? AND id = ?',JSON.stringify(updated),collectionName,'primary')
+        result=updated
         break
       }
       case 'adjustStock': {
@@ -578,6 +595,17 @@ async function db(env:Env, operation:string, args:any[]): Promise<any> {
   return response.json()
 }
 
+const storeSupportSettings=(settings:any={}):PolicySupportSettings=>{
+  const source=settings&&typeof settings==='object'?settings:{}
+  const support={} as PolicySupportSettings
+  for(const key of Object.keys(DEFAULT_POLICY_SUPPORT) as (keyof PolicySupportSettings)[]){
+    const value=Object.prototype.hasOwnProperty.call(source,key)?String(source[key]??''):''
+    support[key]=value.trim()?value:DEFAULT_POLICY_SUPPORT[key]
+  }
+  return support
+}
+const policySnapshot=(policy:typeof POLICY_DEFINITIONS[number])=>({id:policy.id,title:policy.title,version:POLICY_VERSION,effectiveDate:POLICY_EFFECTIVE_DATE})
+
 const ok = (c:any, data:any, status=200) => c.json(data,status)
 const error = (c:any, message:string, status=400) => c.json({error:message},status)
 
@@ -603,20 +631,20 @@ const dateRangeFromQuery=(query:Record<string,string|undefined>)=>{
 }
 
 type ShippingRateError={error:string;status:number}
-type ShippingQuotePayload={pinCode:string;state:IndianState;deliveryPartner:ShippingPartner;totalSarees:number;ratePerSareePaise:number;shippingChargePaise:number;shippingFee:number;subtotalPaise:number;discountPaise:number;totalPaise:number;pricingMethod:'per-saree';quoteVersion:string}
+type ShippingQuotePayload={pinCode:string;state:IndianState;deliveryPartner:ShippingPartner;totalSarees:number;totalWeightGrams:number;billedWeightKg:number;ratePerKgPaise:number;shippingChargePaise:number;shippingFee:number;subtotalPaise:number;discountPaise:number;totalPaise:number;pricingMethod:'per-kg';quoteVersion:string}
 type ShippingQuoteResult={quote:ShippingQuotePayload;snapshot:Record<string,unknown>}|ShippingRateError
 
-const DEFAULT_SAREE_RATES:Record<ShippingPartner,number>={'ST Courier':4000,'India Post':6000}
+const DEFAULT_WEIGHT_RATES:Record<ShippingPartner,number>={'ST Courier':4000,'India Post':6000}
 
 const getShippingRates=async(env:Env):Promise<Record<ShippingPartner,number>>=>{
  let stored:any=await db(env,'findOne',['shippingCourierRates',{_id:'primary'}])
- if(stored&&stored.rateUnit!=='per-saree')stored=await db(env,'migrateShippingRates',['shippingCourierRates',DEFAULT_SAREE_RATES])
- if(!stored)return{...DEFAULT_SAREE_RATES}
- if(stored.rateUnit!=='per-saree')return{...DEFAULT_SAREE_RATES}
- const saved=stored.ratesPerSareePaise
+ if(stored&&stored.rateUnit!=='per-kg')stored=await db(env,'migrateShippingRates',['shippingCourierRates',DEFAULT_WEIGHT_RATES])
+ if(!stored)return{...DEFAULT_WEIGHT_RATES}
+ if(stored.rateUnit!=='per-kg')throw new Error('Stored shipping rates use an unsupported unit')
+ const saved=stored.ratesPerKgPaise
  if(!saved||typeof saved!=='object'||Array.isArray(saved))throw new Error('Stored shipping rates are invalid')
  for(const partner of ['ST Courier','India Post'] as const){
-  if(!Number.isSafeInteger(saved[partner])||saved[partner]<0)throw new Error(`Stored ${partner} rate per saree is invalid`)
+  if(!Number.isSafeInteger(saved[partner])||saved[partner]<0)throw new Error(`Stored ${partner} rate per kilogram is invalid`)
  }
  return{
   'ST Courier':saved['ST Courier'],
@@ -624,16 +652,16 @@ const getShippingRates=async(env:Env):Promise<Record<ShippingPartner,number>>=>{
  }
 }
 
-type ShippingChargeCalculation={state:IndianState;deliveryPartner:ShippingPartner;sareeQuantity:number;ratePerSareePaise:number;shippingChargePaise:number}
-const calculateShippingCharge=async(env:Env,partner:ShippingPartner,sareeQuantity:number,state:unknown):Promise<ShippingChargeCalculation|ShippingRateError>=>{
+type ShippingChargeCalculation={state:IndianState;deliveryPartner:ShippingPartner;totalWeightGrams:number;billedWeightKg:number;ratePerKgPaise:number;shippingChargePaise:number}
+const calculateShippingCharge=async(env:Env,partner:ShippingPartner,totalWeightGrams:number,state:unknown):Promise<ShippingChargeCalculation|ShippingRateError>=>{
  if(!isIndianState(state))return{error:'Select a valid Indian state or union territory',status:400}
  if(!isShippingPartnerAvailableInState(partner,state))return{error:`${partner} is unavailable in ${state}`,status:400}
- if(!Number.isSafeInteger(sareeQuantity)||sareeQuantity<=0)return{error:'Enter a positive whole-number saree quantity',status:400}
+ if(!isPositiveInteger(totalWeightGrams))return{error:'Product shipping weight is missing or invalid',status:422}
  const rates=await getShippingRates(env)
- const ratePerSareePaise=rates[partner]
- const shippingChargePaise=sareeQuantity*ratePerSareePaise
- if(!Number.isSafeInteger(shippingChargePaise)||shippingChargePaise<0)return{error:'Calculated shipping charge is invalid',status:503}
- return{state,deliveryPartner:partner,sareeQuantity,ratePerSareePaise,shippingChargePaise}
+ const ratePerKgPaise=rates[partner]
+ const weightCharge=calculateWeightShippingCharge(totalWeightGrams,ratePerKgPaise)
+ if(!weightCharge)return{error:'Calculated shipping charge is invalid',status:503}
+ return{state,deliveryPartner:partner,totalWeightGrams,...weightCharge,ratePerKgPaise,shippingChargePaise:weightCharge.shippingChargePaise}
 }
 
 const shippingQuoteVersion=async(value:unknown)=>{
@@ -654,6 +682,8 @@ const quoteCartShipping=async(env:Env,pinCode:string,state:unknown,partner:Shipp
   if(!productId||!isPositiveInteger(quantity)||quantity>99)return{error:'Cart contains an invalid item or quantity',status:400}
   const product=await db(env,'findOne',['products',{_id:productId,isActive:true}])
   if(!product)return{error:'One or more products are unavailable',status:409}
+  const weightGrams=Number(product.weightGrams)
+  if(!isPositiveInteger(weightGrams))return{error:`Shipping weight is not configured for ${String(product.name||'a product')}`,status:422}
   const unitPricePaise=Math.round(Number(product.price)*100)
   const originalPricePaise=Math.round(Number(product.originalPrice??product.price)*100)
   if(!isNonNegativeInteger(unitPricePaise)||!isNonNegativeInteger(originalPricePaise))return{error:'Product pricing is invalid',status:503}
@@ -661,16 +691,18 @@ const quoteCartShipping=async(env:Env,pinCode:string,state:unknown,partner:Shipp
   if(!Number.isSafeInteger(totalSarees))return{error:'The combined saree quantity is invalid',status:422}
   subtotalPaise+=unitPricePaise*quantity
   discountPaise+=Math.max(0,originalPricePaise-unitPricePaise)*quantity
-  products.push({productId,quantity,updatedAt:String(product.updatedAt||'')})
+  products.push({productId,quantity,weightGrams,updatedAt:String(product.updatedAt||'')})
  }
- const calculation=await calculateShippingCharge(env,partner,totalSarees,state)
+ const totalWeightGrams=calculateTotalWeightGrams(products)
+ if(!totalWeightGrams)return{error:'Calculated shipment weight is invalid',status:422}
+ const calculation=await calculateShippingCharge(env,partner,totalWeightGrams,state)
  if('error' in calculation)return calculation
- const {shippingChargePaise,ratePerSareePaise}=calculation
+ const {shippingChargePaise,billedWeightKg,ratePerKgPaise}=calculation
  const totalPaise=subtotalPaise+shippingChargePaise
  if(!isNonNegativeInteger(totalPaise))return{error:'Calculated order total is invalid',status:503}
- const quoteVersion=await shippingQuoteVersion({pinCode,state,deliveryPartner:partner,totalSarees,ratePerSareePaise,products,shippingChargePaise,totalPaise})
- const snapshot={pinCode,state,deliveryPartner:partner,totalSarees,ratePerSareePaise,shippingChargePaise,shippingFee:shippingChargePaise/100,totalPaise,pricingMethod:'per-saree',quoteVersion,calculatedAt:new Date().toISOString()}
- return{quote:{pinCode,state,deliveryPartner:partner,totalSarees,ratePerSareePaise,shippingChargePaise,shippingFee:shippingChargePaise/100,subtotalPaise,discountPaise,totalPaise,pricingMethod:'per-saree',quoteVersion},snapshot}
+ const quoteVersion=await shippingQuoteVersion({pinCode,state,deliveryPartner:partner,totalSarees,totalWeightGrams,billedWeightKg,ratePerKgPaise,products,shippingChargePaise,totalPaise})
+ const snapshot={pinCode,state,deliveryPartner:partner,totalSarees,totalWeightGrams,billedWeightKg,ratePerKgPaise,shippingChargePaise,shippingFee:shippingChargePaise/100,totalPaise,pricingMethod:'per-kg',quoteVersion,calculatedAt:new Date().toISOString()}
+ return{quote:{pinCode,state,deliveryPartner:partner,totalSarees,totalWeightGrams,billedWeightKg,ratePerKgPaise,shippingChargePaise,shippingFee:shippingChargePaise/100,subtotalPaise,discountPaise,totalPaise,pricingMethod:'per-kg',quoteVersion},snapshot}
 }
 
 const isOrderShippingSnapshotValid=(order:any):boolean=>{
@@ -679,13 +711,22 @@ const isOrderShippingSnapshotValid=(order:any):boolean=>{
  const state=snapshot.state
  const partner=snapshot.deliveryPartner
  const quantity=snapshot.totalSarees
- const rate=snapshot.ratePerSareePaise
  const charge=snapshot.shippingChargePaise
  const orderQuantity=Array.isArray(order.items)?order.items.reduce((sum:number,item:any)=>sum+Number(item?.quantity),0):NaN
  const subtotalPaise=Math.round(Number(order.subtotal)*100)
  const shippingFeePaise=Math.round(Number(order.shippingFee)*100)
  const totalPaise=Math.round(Number(order.total)*100)
- return isIndianState(state)&&state===order.customer?.state&&isShippingPartner(partner)&&partner===order.deliveryPartner&&isShippingPartnerAvailableInState(partner,state)&&Number.isSafeInteger(quantity)&&quantity>0&&Number.isSafeInteger(orderQuantity)&&orderQuantity===quantity&&Number.isSafeInteger(rate)&&rate>=0&&Number.isSafeInteger(charge)&&charge===quantity*rate&&Number.isSafeInteger(shippingFeePaise)&&shippingFeePaise===charge&&Number.isSafeInteger(subtotalPaise)&&Number.isSafeInteger(totalPaise)&&snapshot.totalPaise===totalPaise&&totalPaise===subtotalPaise+charge
+ const commonValid=isIndianState(state)&&state===order.customer?.state&&isShippingPartner(partner)&&partner===order.deliveryPartner&&isShippingPartnerAvailableInState(partner,state)&&Number.isSafeInteger(quantity)&&quantity>0&&Number.isSafeInteger(orderQuantity)&&orderQuantity===quantity&&Number.isSafeInteger(charge)&&Number.isSafeInteger(shippingFeePaise)&&shippingFeePaise===charge&&Number.isSafeInteger(subtotalPaise)&&Number.isSafeInteger(totalPaise)&&snapshot.totalPaise===totalPaise&&totalPaise===subtotalPaise+charge
+ if(!commonValid)return false
+ if(snapshot.pricingMethod==='per-kg'){
+  const totalWeightGrams=snapshot.totalWeightGrams
+  const billedWeightKg=snapshot.billedWeightKg
+  const ratePerKgPaise=snapshot.ratePerKgPaise
+  const expectedCharge=calculateWeightShippingCharge(totalWeightGrams,ratePerKgPaise)
+  return Boolean(expectedCharge&&expectedCharge.billedWeightKg===billedWeightKg&&expectedCharge.shippingChargePaise===charge)
+ }
+ const rate=snapshot.ratePerSareePaise
+ return Number.isSafeInteger(rate)&&rate>=0&&charge===quantity*rate
 }
 
 async function sendRestockNotifications(env:Env,product:any,origin?:string){
@@ -1084,15 +1125,15 @@ app.get('/api/admin/dashboard',async c=>{
   return ok(c,{totalProducts:products.length,activeProducts:products.filter((p:any)=>p.isActive).length,totalOrders:orders.length,pendingOrders:orders.filter((o:any)=>o.orderStatus==='Pending').length,completedOrders:orders.filter((o:any)=>o.orderStatus==='Delivered').length,totalSales:sales,recentOrders:orders.slice(-5).reverse(),lowStock})
 })
 
-const productPayload=(body:any,includeStock=true,existing?:any)=>{const allowedCategories=['kachi-cotton','mul-cotton','sungadi-cotton','khadi-cotton','tissue','wedding-collections'];const category=String(body.category||'').trim();const legacyWeightGrams=existing?.weightGrams;return{name:String(body.name||'').trim(),slug:String(body.slug||'').trim(),sku:String(body.sku||'').trim(),description:String(body.description||''),price:Number(body.price),originalPrice:body.originalPrice?Number(body.originalPrice):undefined,...(includeStock?{stockQuantity:Number(body.stockQuantity)}:{}),...(legacyWeightGrams===undefined?{}:{weightGrams:legacyWeightGrams}),color:String(body.color||''),category:allowedCategories.includes(category)?category:undefined,fabricDetails:String(body.fabricDetails||''),careInstructions:String(body.careInstructions||''),images:Array.isArray(body.images)?body.images.filter((image:any)=>image&&typeof image.url==='string'&&image.url.trim()):[],isFeatured:Boolean(body.isFeatured),isActive:Boolean(body.isActive),updatedAt:new Date().toISOString()}}
+const productPayload=(body:any,includeStock=true,existing?:any)=>{const allowedCategories=['kachi-cotton','mul-cotton','sungadi-cotton','khadi-cotton','tissue','wedding-collections'];const category=String(body.category||'').trim();const weightGrams=Number(body.weightGrams??existing?.weightGrams);return{name:String(body.name||'').trim(),slug:String(body.slug||'').trim(),sku:String(body.sku||'').trim(),description:String(body.description||''),price:Number(body.price),originalPrice:body.originalPrice?Number(body.originalPrice):undefined,...(includeStock?{stockQuantity:Number(body.stockQuantity)}:{}),weightGrams,color:String(body.color||''),category:allowedCategories.includes(category)?category:undefined,fabricDetails:String(body.fabricDetails||''),careInstructions:String(body.careInstructions||''),images:Array.isArray(body.images)?body.images.filter((image:any)=>image&&typeof image.url==='string'&&image.url.trim()):[],isFeatured:Boolean(body.isFeatured),isActive:Boolean(body.isActive),updatedAt:new Date().toISOString()}}
 app.get('/api/admin/products',async c=>ok(c,await db(c.env,'find',['products',{}])))
-app.post('/api/admin/products',async c=>{const body=await c.req.json<any>();const p=productPayload(body);if(!p.name||!p.slug||!p.sku||!Number.isFinite(p.price)||p.price<0||!Number.isInteger(Number(p.stockQuantity))||Number(p.stockQuantity)<0)return error(c,'Invalid product data');if(!p.images.length)return error(c,'Upload at least one product image');const existing=await db(c.env,'findOne',['products',{slug:p.slug}]);if(existing)return error(c,'Slug already exists');const product={...p,_id:crypto.randomUUID(),createdAt:new Date().toISOString()};const saved=await db(c.env,'createProduct',['products',product]);if(!saved.success)return error(c,'Unable to create product',500);return ok(c,{success:true},201)})
+app.post('/api/admin/products',async c=>{const body=await c.req.json<any>();const p=productPayload(body);if(!p.name||!p.slug||!p.sku||!Number.isFinite(p.price)||p.price<0||!isPositiveInteger(p.weightGrams)||!Number.isInteger(Number(p.stockQuantity))||Number(p.stockQuantity)<0)return error(c,'Enter valid product details and a positive shipping weight in grams');if(!p.images.length)return error(c,'Upload at least one product image');const existing=await db(c.env,'findOne',['products',{slug:p.slug}]);if(existing)return error(c,'Slug already exists');const product={...p,_id:crypto.randomUUID(),createdAt:new Date().toISOString()};const saved=await db(c.env,'createProduct',['products',product]);if(!saved.success)return error(c,'Unable to create product',500);return ok(c,{success:true},201)})
 app.put('/api/admin/products/:id',async c=>{
  const id=c.req.param('id')
  const existing=await db(c.env,'findOne',['products',{_id:id}])
  if(!existing)return error(c,'Product not found',404)
  const p=productPayload(await c.req.json<any>(),false,existing)
- if(!p.name||!p.slug||!p.sku||!Number.isFinite(p.price)||p.price<0)return error(c,'Invalid product data')
+ if(!p.name||!p.slug||!p.sku||!Number.isFinite(p.price)||p.price<0||!isPositiveInteger(p.weightGrams))return error(c,'Enter valid product details and a positive shipping weight in grams')
  if(!p.images.length)return error(c,'Upload at least one product image')
  await db(c.env,'updateOne',['products',{_id:id},{$set:p}])
  return ok(c,{success:true})
@@ -1135,13 +1176,16 @@ const adminOrderFilter=(id:string)=>({$or:[{orderNumber:id},{_id:id}]})
 app.get('/api/admin/orders/:id',async c=>{const order=await db(c.env,'findOne',['orders',adminOrderFilter(c.req.param('id'))]);return order?ok(c,order):error(c,'Order not found',404)})
 app.get('/api/admin/settings',async c=>{
  const settings=await db(c.env,'findOne',['storeSettings',{key:'primary'}])
- return ok(c,settings||{storeName:'Nila Collectionz',address:'',whatsappNumber:''})
+ return ok(c,{...settings,...storeSupportSettings(settings)})
 })
 const shippingLabelRecord=(order:any)=>({
 _id:String(order._id),
 orderNumber:String(order.orderNumber||order._id),
 orderStatus:String(order.orderStatus||'Pending'),
 createdAt:typeof order.createdAt==='string'?order.createdAt:'',
+deliveryPartner:typeof order.deliveryPartner==='string'?order.deliveryPartner:'',
+courierName:typeof order.courierName==='string'?order.courierName:'',
+shippingSnapshot:{deliveryPartner:typeof order.shippingSnapshot?.deliveryPartner==='string'?order.shippingSnapshot.deliveryPartner:''},
 customer:{
  name:String(order.customer?.name||''),
  phone:String(order.customer?.phone||''),
@@ -1334,41 +1378,39 @@ app.put('/api/admin/settings',async c=>{
 app.get('/api/admin/shipping/config',async c=>ok(c,{_id:'primary',version:1,updatedAt:new Date().toISOString()}))
 app.put('/api/admin/shipping/config',async c=>ok(c,{success:true}))
 
-app.get('/api/admin/shipping/rates',async c=>ok(c,{rateUnit:'per-saree',ratesPerSareePaise:await getShippingRates(c.env)}))
+app.get('/api/admin/shipping/rates',async c=>ok(c,{rateUnit:'per-kg',ratesPerKgPaise:await getShippingRates(c.env)}))
 app.put('/api/admin/shipping/rates',async c=>{
  const body=await c.req.json<any>().catch(()=>null)
- const rates=body?.ratesPerSareePaise
+ const rates=body?.ratesPerKgPaise
  if(!rates||typeof rates!=='object'||Array.isArray(rates))return error(c,'Shipping rates are invalid')
  const nextRates={} as Record<ShippingPartner,number>
  for(const partner of ['ST Courier','India Post'] as const){
   const rate=Number(rates[partner])
-  if(!Number.isSafeInteger(rate)||rate<0)return error(c,`Enter a valid ${partner} rate per saree`)
+  if(!Number.isSafeInteger(rate)||rate<0)return error(c,`Enter a valid ${partner} rate per kilogram`)
   nextRates[partner]=rate
  }
  const current:any=await db(c.env,'findOne',['shippingCourierRates',{_id:'primary'}])
- const legacyWeightRates=current?.rateUnit==='per-saree'?current.legacyWeightRates:current?.rates??current?.ratesPerKgPaise
- const settings:any={...(current||{}),_id:'primary',rateUnit:'per-saree',rateConfigurationVersion:2,ratesPerSareePaise:nextRates,updatedAt:new Date().toISOString()}
+ const settings:any={...(current||{}),_id:'primary',rateUnit:'per-kg',rateConfigurationVersion:3,ratesPerKgPaise:nextRates,updatedAt:new Date().toISOString()}
  delete settings.rates
- delete settings.ratesPerKgPaise
- if(legacyWeightRates!==undefined)settings.legacyWeightRates=legacyWeightRates
- if(current&&current.rateUnit!=='per-saree')settings.shippingRateMigratedAt=new Date().toISOString()
- if(current)await db(c.env,'updateOne',['shippingCourierRates',{_id:'primary'},{$set:settings}])
+ delete settings.ratesPerSareePaise
+ delete settings.legacyWeightRates
+ if(current)await db(c.env,'setShippingRates',['shippingCourierRates',nextRates])
  else await db(c.env,'insertOne',['shippingCourierRates',settings])
- return ok(c,{success:true,rateUnit:'per-saree',ratesPerSareePaise:nextRates,updatedAt:settings.updatedAt})
+ return ok(c,{success:true,rateUnit:'per-kg',ratesPerKgPaise:nextRates,updatedAt:settings.updatedAt})
 })
 
 app.post('/api/admin/shipping/calculate',async c=>{
  const body=await c.req.json<any>().catch(()=>null)
  const partner=body?.deliveryPartner
- const sareeQuantity=Number(body?.sareeQuantity)
+ const totalWeightGrams=Number(body?.totalWeightGrams)
  if(!isShippingPartner(partner))return error(c,'Choose a valid delivery method')
- if(!Number.isSafeInteger(sareeQuantity)||sareeQuantity<=0)return error(c,'Enter a positive whole-number saree quantity')
- const calculation=await calculateShippingCharge(c.env,partner,sareeQuantity,body?.state)
+ if(!isPositiveInteger(totalWeightGrams))return error(c,'Enter a positive shipment weight in grams')
+ const calculation=await calculateShippingCharge(c.env,partner,totalWeightGrams,body?.state)
  if('error' in calculation)return error(c,calculation.error,calculation.status)
- return ok(c,{state:calculation.state,sareeQuantity:calculation.sareeQuantity,ratePerSareePaise:calculation.ratePerSareePaise,shippingChargePaise:calculation.shippingChargePaise})
+ return ok(c,{state:calculation.state,totalWeightGrams:calculation.totalWeightGrams,billedWeightKg:calculation.billedWeightKg,ratePerKgPaise:calculation.ratePerKgPaise,shippingChargePaise:calculation.shippingChargePaise})
 })
 
-app.get('/api/shipping/options',async c=>ok(c,{configured:true,rateUnit:'per-saree',ratesPerSareePaise:await getShippingRates(c.env)}))
+app.get('/api/shipping/options',async c=>ok(c,{configured:true,rateUnit:'per-kg',ratesPerKgPaise:await getShippingRates(c.env)}))
 app.post('/api/shipping/quote',async c=>{
  const body=await c.req.json<any>().catch(()=>null)
  const pinCode=String(body?.pinCode||'').trim()
@@ -1383,6 +1425,15 @@ app.post('/api/shipping/quote',async c=>{
 app.post('/api/orders',async c=>{
  const body=await c.req.json<any>().catch(()=>null)
  if(!body?.customer||!Array.isArray(body.items)||!body.items.length)return error(c,'Customer and items are required')
+ const policyAcceptance=body.policyAcceptance
+ if(policyAcceptance?.accepted!==true||!policyAcceptance.versions||typeof policyAcceptance.versions!=='object'||Array.isArray(policyAcceptance.versions))return error(c,'Accept all current website policies before placing your order.')
+ const acceptedPolicySnapshots=[]
+ for(const policy of POLICY_DEFINITIONS){
+  if(Number(policyAcceptance.versions[policy.id])!==POLICY_VERSION)return error(c,'A policy has been updated. Review the current policies and accept them again.',409)
+  acceptedPolicySnapshots.push(policySnapshot(policy))
+ }
+ if(Object.keys(policyAcceptance.versions).length!==POLICY_IDS.length)return error(c,'Accept all current website policies before placing your order.')
+ const recordedPolicyAcceptance={acceptedAt:new Date().toISOString(),policies:acceptedPolicySnapshots}
  const normalizedMobile=normalizeIndianMobile(body.customer.phone||body.customer.mobileNumber)
  if(!normalizedMobile)return error(c,'Enter a valid Indian mobile number')
  const deliveryPartner=body.deliveryPartner
@@ -1416,7 +1467,7 @@ app.post('/api/orders',async c=>{
  const accessToken=crypto.randomUUID()
  const expiresAt=Date.now()+15*60*1000
  const customer={...body.customer,normalizedMobile}
- const order={orderNumber,customer,items,subtotal,discountAmount,shippingFee,deliveryPartner,shippingSnapshot:shippingQuote.snapshot,courierName:deliveryPartner,total,paymentMethod:'ONLINE',paymentStatus:'Pending',orderStatus:'Pending',reservationToken,accessToken,stockReservationExpiresAt:expiresAt,notificationOrigin:new URL(c.req.url).origin,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}
+ const order={orderNumber,customer,items,subtotal,discountAmount,shippingFee,deliveryPartner,shippingSnapshot:shippingQuote.snapshot,courierName:deliveryPartner,total,paymentMethod:'ONLINE',paymentStatus:'Pending',orderStatus:'Pending',policyAcceptance:recordedPolicyAcceptance,reservationToken,accessToken,stockReservationExpiresAt:expiresAt,notificationOrigin:new URL(c.req.url).origin,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}
  const result=await db(c.env,'reserveOrder',['orders',order])
  for(const product of result.restocked||[])await sendRestockNotifications(c.env,product,product.notificationOrigin||new URL(c.req.url).origin)
  if(!result.success)return error(c,result.reason==='unavailable'?'Requested quantity is no longer available':'Unable to reserve product stock',409)
@@ -1477,9 +1528,11 @@ app.post('/api/payments/verify',async c=>{
  return ok(c,{orderId:result.order.orderNumber,success:true})
 })
 app.post('/api/payments/webhook',async c=>{
+ const webhookSecret=c.env.RAZORPAY_WEBHOOK_SECRET
+ if(!webhookSecret)return error(c,'Webhook signing secret is not configured',503)
  const raw=await c.req.text()
  const signature=c.req.header('x-razorpay-signature')||''
- const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(c.env.RAZORPAY_KEY_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign'])
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(webhookSecret),{name:'HMAC',hash:'SHA-256'},false,['sign'])
  const computed=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(raw))
  const expected=Array.from(new Uint8Array(computed)).map(byte=>byte.toString(16).padStart(2,'0')).join('')
  if(signature!==expected)return error(c,'Invalid webhook signature',400)
@@ -1504,9 +1557,9 @@ app.get('/api/settings',async c=>{
  if(settings){
   const deliveryPartners=settings.deliveryPartners&&typeof settings.deliveryPartners==='object'?settings.deliveryPartners:{}
   const configured=Object.values(deliveryPartners).some((partner:any)=>partner&&typeof partner.shippingFee==='number'||partner&&typeof partner.shippingFee==='string')
-  return ok(c,{...settings,deliveryPartners,deliveryConfigurationAvailable:configured})
+  return ok(c,{...settings,...storeSupportSettings(settings),deliveryPartners,deliveryConfigurationAvailable:configured})
  }
- return ok(c,{storeName:'Nila Collectionz',tagline:'The Grace of Cotton, The Beauty of Tradition.',codEnabled:false,deliveryPartners:{},deliveryConfigurationAvailable:false})
+ return ok(c,{...DEFAULT_POLICY_SUPPORT,tagline:'The Grace of Cotton, The Beauty of Tradition.',codEnabled:false,deliveryPartners:{},deliveryConfigurationAvailable:false})
 })
 app.all('*',async c=>{const url=new URL(c.req.url);if(url.pathname.startsWith('/api/'))return error(c,'Endpoint not found',404);return c.env.ASSETS.fetch(c.req.raw)})
 

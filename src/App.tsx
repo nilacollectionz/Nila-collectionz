@@ -1,5 +1,5 @@
 import { Link, NavLink, Route, Routes, useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom'
-import { ShoppingCart, Search, Home as HomeIcon, LayoutGrid, Info, Phone, Mail, MapPin, Trash2, LockKeyhole, MessageCircle, CreditCard, Truck, ArrowDownUp, ChevronDown, Check, X, ArrowRight, ShoppingBag, Bell, Minus, Plus, Maximize2, Shirt, Flower2, Leaf, ChevronRight } from 'lucide-react'
+import { ShoppingCart, Search, Home as HomeIcon, LayoutGrid, Info, Phone, Mail, MapPin, Trash2, LockKeyhole, MessageCircle, CreditCard, Truck, ArrowDownUp, ChevronDown, Check, X, ArrowRight, ShoppingBag, Bell, Minus, Plus, Maximize2, Shirt, Flower2, Leaf, ChevronRight, Video } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { DEFAULT_BANNER_SLIDES, type BannerSlide } from './banner-slides'
 import { COLLECTION_CATEGORIES, normalizeCategoryImages, type CategoryImage } from './collection-categories'
@@ -11,6 +11,8 @@ import './App.css'
 import Admin from './Admin'
 import { AdminToastProvider } from './AdminToasts'
 import { useAdminToasts } from './useAdminToasts'
+import PolicyPage from './PolicyPage'
+import { DEFAULT_POLICY_SUPPORT, POLICY_IDS, POLICY_VERSION, type PolicySupportSettings } from './policy-content'
 
 export type Product = { _id:string; name:string; slug:string; sku:string; description:string; price:number; originalPrice?:number; stockQuantity:number; color?:string; category?:string; fabricDetails?:string; careInstructions?:string; images:{url:string;alt:string;isMain:boolean;position:number}[]; isFeatured:boolean; isActive:boolean; createdAt:string }
 export type CartItem = { product:Product; quantity:number }
@@ -26,7 +28,7 @@ function FacebookIcon(){return <svg aria-hidden="true" viewBox="0 0 24 24" fill=
 
 function Header({cartCount,searchOpen,onOpenSearch}:{cartCount:number;searchOpen:boolean;onOpenSearch:()=>void}){
  const location=useLocation()
- const pageClass=location.pathname==='/cart'||location.pathname.startsWith('/about')||location.pathname.startsWith('/contact')?' cart-header-page':location.pathname.startsWith('/collections')?' collections-header-page':location.pathname==='/checkout'?' checkout-header-page':location.pathname.startsWith('/products/')?' product-header-page':''
+ const pageClass=['/privacy-policy','/terms-and-conditions','/refund-and-cancellation-policy','/shipping-and-delivery-policy'].includes(location.pathname)?' policy-header-page':location.pathname==='/cart'||location.pathname.startsWith('/about')||location.pathname.startsWith('/contact')?' cart-header-page':location.pathname.startsWith('/collections')?' collections-header-page':location.pathname==='/checkout'?' checkout-header-page':location.pathname.startsWith('/products/')?' product-header-page':''
  return <header className={`header${pageClass}`}><div className="header-inner"><Link className="brand" to="/"><img className="brand-full-logo" src="/nila-collectionz-brand.png" alt="Nila Collectionz"/></Link><nav className="nav" aria-label="Main navigation"><NavLink to="/">Home</NavLink><NavLink to="/collections">All Collections</NavLink><NavLink to="/about">About</NavLink><NavLink to="/contact">Contact Us</NavLink></nav><div className="header-actions"><button type="button" className="header-search-trigger" aria-label="Search" aria-haspopup="dialog" aria-expanded={searchOpen} aria-controls="global-search-dialog" onClick={onOpenSearch}><Search/></button><Link to="/cart" className="cart-link" aria-label="Cart"><ShoppingCart/><b><span className="cart-numeric">{cartCount}</span></b></Link></div></div></header>
 }
 
@@ -49,7 +51,10 @@ function FloatingSocialButtons(){
  </aside>
 }
 
-function Footer(){
+function Footer({support}:{support:PolicySupportSettings}){
+ const phoneHref=support.supportPhone.replace(/[^\d+]/g,'')
+ const whatsappDigits=support.whatsappNumber.replace(/\D/g,'')
+ const addressLines=support.address.split(',').map(value=>value.trim()).filter(Boolean)
  return <footer className="site-footer">
   <div className="footer-branding">
    <img src="/nila-collectionz-brand.png" alt="Nila Collectionz"/>
@@ -74,13 +79,20 @@ function Footer(){
    <section className="footer-section footer-support">
     <h3>Customer Support</h3>
     <Link to="/contact">Contact Us</Link>
-     <a href="tel:+916379582789"><Phone aria-hidden="true"/><span>+91 63795 82789</span></a>
-     <a className="footer-support-email" href="mailto:nilacollection66@gmail.com"><Mail aria-hidden="true"/><span>nilacollection66@gmail.com</span></a>
-     <a href="https://wa.me/916379582789" target="_blank" rel="noreferrer"><MessageCircle aria-hidden="true"/><span>WhatsApp Support</span></a>
+     {support.supportPhone&&<a href={`tel:${phoneHref}`}><Phone aria-hidden="true"/><span>{support.supportPhone}</span></a>}
+     {support.contactEmail&&<a className="footer-support-email" href={`mailto:${support.contactEmail}`}><Mail aria-hidden="true"/><span>{support.contactEmail}</span></a>}
+     {whatsappDigits&&<a href={`https://wa.me/${whatsappDigits}`} target="_blank" rel="noreferrer"><MessageCircle aria-hidden="true"/><span>WhatsApp Support</span></a>}
+   </section>
+   <section className="footer-section footer-policies">
+    <h3>Customer Policies</h3>
+    <Link to="/privacy-policy">Privacy Policy</Link>
+    <Link to="/terms-and-conditions">Terms &amp; Conditions</Link>
+    <Link to="/refund-and-cancellation-policy">Refund &amp; Cancellation Policy</Link>
+    <Link to="/shipping-and-delivery-policy">Shipping &amp; Delivery Policy</Link>
    </section>
    <section className="footer-section footer-visit">
     <h3>Visit Us</h3>
-    <div className="footer-address"><MapPin aria-hidden="true"/><a href="https://maps.app.goo.gl/49m6Z93mPei3gBDUA?g_st=ac" target="_blank" rel="noreferrer"><span>M.Vellalapatti</span><span>Manapacheri post</span><span>Melur taluk</span><span>Madurai 625103</span><span>Kottampatti to Natham road</span></a></div>
+    <div className="footer-address"><MapPin aria-hidden="true"/>{support.supportMapUrl?<a href={support.supportMapUrl} target="_blank" rel="noreferrer">{addressLines.map((line,index)=><span key={`${line}-${index}`}>{line}</span>)}</a>:<span>{support.address}</span>}</div>
    </section>
   </div>
   <div className="footer-information">
@@ -375,19 +387,19 @@ function Cart({cart,setCart,onCheckout}:{cart:CartItem[];setCart:(x:CartItem[])=
  </main>
 }
 
-function OrderConfirmation(){const {orderId}=useParams();const [status,setStatus]=useState<'loading'|'confirmed'|'unauthorized'|'error'>(()=>{if(!orderId)return 'error';return sessionStorage.getItem(`nila-order-access:${orderId}`)?'loading':'unauthorized'});useEffect(()=>{if(!orderId)return;const fragmentAccess=new URLSearchParams(window.location.hash.replace(/^#/,'')).get('access')||'';if(fragmentAccess)sessionStorage.setItem(`nila-order-access:${orderId}`,fragmentAccess);const accessToken=sessionStorage.getItem(`nila-order-access:${orderId}`)||'';if(!accessToken)return;fetch(`/api/orders/${encodeURIComponent(orderId)}`,{headers:{'x-order-access-token':accessToken}}).then(async response=>{const data=await response.json().catch(()=>({}));if(response.status===401||response.status===403){setStatus('unauthorized');return}if(!response.ok){setStatus('error');return}setStatus(data?.orderStatus==='Cancelled'?'error':'confirmed')}).catch(()=>setStatus('error'))},[orderId]);return <SimplePage title={status==='confirmed'?'Order confirmed':status==='unauthorized'?'Order access required':status==='error'?'Unable to confirm order':'Confirming your order'}><p>{status==='loading'?'Please wait while we confirm your order.':status==='confirmed'?`Thank you. Your order ${orderId} has been received.`:status==='unauthorized'?'This order link requires the secure access from the original checkout.':'We could not confirm this order right now. Please contact support.'}</p></SimplePage>}
+function OrderConfirmation({support}:{support:PolicySupportSettings}){const {orderId}=useParams();const [status,setStatus]=useState<'loading'|'confirmed'|'unauthorized'|'error'>(()=>{if(!orderId)return 'error';return sessionStorage.getItem(`nila-order-access:${orderId}`)?'loading':'unauthorized'});useEffect(()=>{if(!orderId)return;const fragmentAccess=new URLSearchParams(window.location.hash.replace(/^#/,'')).get('access')||'';if(fragmentAccess)sessionStorage.setItem(`nila-order-access:${orderId}`,fragmentAccess);const accessToken=sessionStorage.getItem(`nila-order-access:${orderId}`)||'';if(!accessToken)return;fetch(`/api/orders/${encodeURIComponent(orderId)}`,{headers:{'x-order-access-token':accessToken}}).then(async response=>{const data=await response.json().catch(()=>({}));if(response.status===401||response.status===403){setStatus('unauthorized');return}if(!response.ok){setStatus('error');return}setStatus(data?.orderStatus==='Cancelled'?'error':'confirmed')}).catch(()=>setStatus('error'))},[orderId]);const whatsappDigits=support.whatsappNumber.replace(/\D/g,'');return <SimplePage title={status==='confirmed'?'Order confirmed':status==='unauthorized'?'Order access required':status==='error'?'Unable to confirm order':'Confirming your order'}><p>{status==='loading'?'Please wait while we confirm your order.':status==='confirmed'?`Thank you. Your order ${orderId} has been received.`:status==='unauthorized'?'This order link requires the secure access from the original checkout.':'We could not confirm this order right now. Please contact support.'}</p>{status==='confirmed'&&<section className="order-unboxing-reminder"><h2>Please Remember</h2><p>Record a continuous unboxing video before opening your parcel. If you receive a damaged or incorrect product, contact our customer support team with your order ID and available evidence. A missing video alone does not remove applicable consumer rights.</p><div><Link to="/refund-and-cancellation-policy">View Refund &amp; Cancellation Policy</Link><Link to="/contact">Contact Customer Support</Link></div><div>{support.supportPhone&&<a href={`tel:${support.supportPhone.replace(/[^\d+]/g,'')}`}>{support.supportPhone}</a>}{support.contactEmail&&<a href={`mailto:${support.contactEmail}`}>{support.contactEmail}</a>}{whatsappDigits&&<a href={`https://wa.me/${whatsappDigits}`} target="_blank" rel="noopener noreferrer">WhatsApp Support</a>}</div></section>}</SimplePage>}
 
 type DeliveryMethod='ST Courier'|'India Post'
-type ShippingQuote={pinCode:string;state:string;deliveryPartner:DeliveryMethod;totalSarees:number;ratePerSareePaise:number;shippingChargePaise:number;totalPaise:number;quoteVersion:string}
+type ShippingQuote={pinCode:string;state:string;deliveryPartner:DeliveryMethod;totalSarees:number;totalWeightGrams:number;billedWeightKg:number;ratePerKgPaise:number;shippingChargePaise:number;totalPaise:number;quoteVersion:string}
 type ShippingQuoteOption={quote?:ShippingQuote;error?:string}
 type ShippingQuoteOptions=Partial<Record<DeliveryMethod,ShippingQuoteOption>>
 const DELIVERY_METHODS:DeliveryMethod[]=['ST Courier','India Post']
 const formatShippingINR=(paise:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:paise%100===0?0:2,maximumFractionDigits:2}).format(paise/100)
 const checkoutAddressIsValid=(form:HTMLFormElement|null,state:string)=>{
  if(!form||!isIndianState(state))return false
- return Array.from(form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input:not([name="deliveryMethod"]),select,textarea')).every(control=>control.checkValidity())
+ return Array.from(form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('input:not([name="deliveryMethod"]):not([name="policyAccepted"]),select,textarea')).every(control=>control.checkValidity())
 }
-function Checkout({cart}:{cart:CartItem[]}){
+function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}){
  const {notify}=useAdminToasts()
  const [status,setStatus]=useState('')
  const [submitting,setSubmitting]=useState(false)
@@ -397,6 +409,8 @@ function Checkout({cart}:{cart:CartItem[]}){
  const [quoteState,setQuoteState]=useState<{key:string;options:ShippingQuoteOptions}|null>(null)
  const [confirmationKey,setConfirmationKey]=useState('')
  const [addressValid,setAddressValid]=useState(false)
+ const [policyAccepted,setPolicyAccepted]=useState(false)
+ const [policyError,setPolicyError]=useState('')
  const formRef=useRef<HTMLFormElement|null>(null)
  const navigate=useNavigate()
  const submitInProgress=useRef(false)
@@ -411,7 +425,6 @@ function Checkout({cart}:{cart:CartItem[]}){
  const deliveryMethod=selectedDelivery
  const currentQuote=deliveryMethod?quoteOptions?.[deliveryMethod]?.quote:undefined
  const selectionKey=deliveryMethod&&quoteKey?`${quoteKey}|${deliveryMethod}`:''
-
  useEffect(()=>{
   if(!quoteKey)return
   const controller=new AbortController()
@@ -425,7 +438,8 @@ function Checkout({cart}:{cart:CartItem[]}){
       return[partner,{error:message}] as const
      }
      const expectedSarees=cartQuoteItems.reduce((sum,item)=>sum+item.quantity,0)
-     if(data.pinCode!==shippingPin||data.state!==shippingState||data.deliveryPartner!==partner||data.totalSarees!==expectedSarees||!Number.isSafeInteger(data.ratePerSareePaise)||data.ratePerSareePaise<0||typeof data.quoteVersion!=='string'||!Number.isSafeInteger(data.shippingChargePaise)||data.shippingChargePaise<0||!Number.isSafeInteger(data.totalPaise))throw new Error('The shipping quote response is invalid.')
+     const expectedBillableKg=Number.isSafeInteger(data.totalWeightGrams)&&data.totalWeightGrams>0?Math.ceil(data.totalWeightGrams/1000):0
+     if(data.pinCode!==shippingPin||data.state!==shippingState||data.deliveryPartner!==partner||data.totalSarees!==expectedSarees||!expectedBillableKg||data.billedWeightKg!==expectedBillableKg||!Number.isSafeInteger(data.ratePerKgPaise)||data.ratePerKgPaise<0||!Number.isSafeInteger(data.shippingChargePaise)||data.shippingChargePaise!==expectedBillableKg*data.ratePerKgPaise||typeof data.quoteVersion!=='string'||!Number.isSafeInteger(data.totalPaise))throw new Error('The shipping quote response is invalid.')
      return[partner,{quote:data as ShippingQuote}] as const
     }catch(reason){
      return[partner,{error:reason instanceof Error?reason.message:'Unable to calculate shipping.'}] as const
@@ -444,6 +458,7 @@ function Checkout({cart}:{cart:CartItem[]}){
  const submit=async(event:FormEvent<HTMLFormElement>)=>{
   event.preventDefault()
   if(submitInProgress.current)return
+  if(!policyAccepted){setPolicyError('Please review and accept all four website policies before payment.');return}
   const form=event.currentTarget
   const validAddress=form.checkValidity()&&isIndianState(shippingState)
   setAddressValid(validAddress)
@@ -460,9 +475,15 @@ function Checkout({cart}:{cart:CartItem[]}){
   try{
    const formData=new FormData(form)
    const customer={name:String(formData.get('name')),phone:String(formData.get('phone')),email:String(formData.get('email')||''),address:String(formData.get('address')),landmark:String(formData.get('landmark')||''),city:String(formData.get('city')),state:String(formData.get('state')),pin:String(formData.get('pin'))}
-   const orderResponse=await fetch('/api/orders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customer,paymentMethod:'ONLINE',deliveryPartner:deliveryMethod,items:cartQuoteItems,expectedTotalPaise:currentQuote.totalPaise,expectedQuoteVersion:currentQuote.quoteVersion})})
+   const policyVersions=Object.fromEntries(POLICY_IDS.map(id=>[id,POLICY_VERSION]))
+   const orderResponse=await fetch('/api/orders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customer,paymentMethod:'ONLINE',deliveryPartner:deliveryMethod,items:cartQuoteItems,expectedTotalPaise:currentQuote.totalPaise,expectedQuoteVersion:currentQuote.quoteVersion,policyAcceptance:{accepted:true,versions:policyVersions}})})
    const order=await orderResponse.json().catch(()=>({}))
    if(!orderResponse.ok){
+    if(orderResponse.status===409&&String(order.error||'').toLowerCase().includes('policy')){
+    setPolicyAccepted(false)
+    setPolicyError('The website policies changed. Refresh checkout, review them, and accept again.')
+     return
+    }
     if(orderResponse.status===409&&order.requiresConfirmation&&order.quote){
      const updatedQuote=order.quote as ShippingQuote
      if(updatedQuote.deliveryPartner!==deliveryMethod)throw new Error('The shipping quote no longer matches the selected delivery method.')
@@ -581,7 +602,7 @@ function Checkout({cart}:{cart:CartItem[]}){
       return <label className={`checkout-delivery-option${deliveryMethod===partner?' active':''}${!quote?' unavailable':''}`} key={partner}>
        <input type="radio" name="deliveryMethod" value={partner} required disabled={!quote||submitting} checked={deliveryMethod===partner} onChange={()=>selectDeliveryMethod(partner)}/>
        <span className="checkout-delivery-icon"><Icon aria-hidden="true"/></span>
-       <span className="checkout-delivery-text"><strong>{partner}</strong></span>
+       <span className="checkout-delivery-text"><strong>{partner}</strong><small>{quote?formatShippingINR(quote.shippingChargePaise):quoteOptions?.[partner]?.error?'Unavailable':'Calculating…'}</small></span>
        <span className="checkout-delivery-radio" aria-hidden="true"/>
       </label>
      })}
@@ -609,7 +630,12 @@ function Checkout({cart}:{cart:CartItem[]}){
      <p><span>Shipping Charges</span><b>{shipping!==null&&currentQuote?<span className="checkout-number">{formatShippingINR(currentQuote.shippingChargePaise)}</span>:'Quote required'}</b></p>
      <p className="checkout-total"><span>Total Payable</span><b><span className="checkout-number">{currentQuote?formatShippingINR(currentQuote.totalPaise):'Quote required'}</span></b></p>
     </div>
-    <button className="checkout-place-order" type="submit" disabled={submitting||!addressValid||!deliveryMethod||!currentQuote}><LockKeyhole/> <span>{submitting?'Processing…':confirmationKey&&confirmationKey===selectionKey?'Confirm Updated Total & Pay':'Pay & Place Order'} <span className="checkout-number">· {currentQuote?formatShippingINR(currentQuote.totalPaise):'—'}</span></span></button>
+    <aside className="checkout-unboxing-notice"><Video aria-hidden="true"/><div><strong>Important: Unboxing Video Required</strong><p>Please record a complete, uninterrupted video before opening your sealed parcel. Show the shipping label, packaging, opening process, and product condition. This helps us review damage, incorrect, or missing-product concerns. If a video is unavailable, contact us; we also review other reliable evidence and applicable consumer rights.</p><Link to="/refund-and-cancellation-policy" target="_blank" rel="noopener noreferrer">Read the Refund &amp; Cancellation Policy</Link><p>For assistance, contact <Link to="/contact" target="_blank" rel="noopener noreferrer">customer support</Link>{support.supportPhone?<> at <a href={`tel:${support.supportPhone.replace(/[^\d+]/g,'')}`}>{support.supportPhone}</a></>:null}{support.contactEmail?<> or <a href={`mailto:${support.contactEmail}`}>{support.contactEmail}</a></>:null}.</p></div></aside>
+    <div className="checkout-policy-acceptance">
+     <label><input type="checkbox" name="policyAccepted" checked={policyAccepted} aria-describedby={policyError?'checkout-policy-error':undefined} onChange={event=>{setPolicyAccepted(event.target.checked);setPolicyError('')}}/><span>I have read and agree to the <Link to="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</Link>, <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>, <Link to="/refund-and-cancellation-policy" target="_blank" rel="noopener noreferrer">Refund &amp; Cancellation Policy</Link>, and <Link to="/shipping-and-delivery-policy" target="_blank" rel="noopener noreferrer">Shipping &amp; Delivery Policy</Link>.</span></label>
+     {policyError&&<p id="checkout-policy-error" role="alert">{policyError}</p>}
+    </div>
+    <button className="checkout-place-order" type="submit" disabled={submitting||!addressValid||!deliveryMethod||!currentQuote||!policyAccepted}><LockKeyhole/> <span>{submitting?'Processing…':confirmationKey&&confirmationKey===selectionKey?'Confirm Updated Total & Pay':'Pay & Place Order'} <span className="checkout-number">· {currentQuote?formatShippingINR(currentQuote.totalPaise):'—'}</span></span></button>
     <p className="checkout-trust"><Truck/> Courier dispatch is arranged manually after order confirmation.</p>
    </aside>
   </form>
@@ -618,9 +644,11 @@ function Checkout({cart}:{cart:CartItem[]}){
 
 function SimplePage({title,children}:{title:string;children:ReactNode}){const location=useLocation();const kind=location.pathname.startsWith('/contact')?'contact':location.pathname.startsWith('/about')?'about':'simple';return <main className={`page simple-page ${kind}-page`}><div className="simple-page-inner"><p className="eyebrow">Nila Collectionz</p><h1>{title}</h1><div className="simple-page-content">{children}</div></div></main>}
 
-function ContactPage(){
- const maps='https://maps.app.goo.gl/49m6Z93mPei3gBDUA?g_st=ac'
- const whatsapp='https://wa.me/?text=Hello%20Nila%20Collectionz%2C%20I%20would%20like%20product%20and%20order%20guidance.'
+function ContactPage({support}:{support:PolicySupportSettings}){
+ const maps=support.supportMapUrl
+ const phoneHref=support.supportPhone.replace(/[^\d+]/g,'')
+ const whatsappDigits=support.whatsappNumber.replace(/\D/g,'')
+ const whatsapp=whatsappDigits?`https://wa.me/${whatsappDigits}?text=${encodeURIComponent('Hello Nila Collectionz, I would like product and order guidance.')}`:''
  const instagram=STORE_INSTAGRAM_URL
  return <main className="contact-page">
   <section className="contact-boutique" aria-labelledby="contact-title">
@@ -638,26 +666,26 @@ function ContactPage(){
      <div className="boutique-location-copy">
       <h2>Visit Our Boutique</h2>
       <div className="boutique-divider" aria-hidden="true"><span/><i/><span/></div>
-      <address>M.Vellalapatti<br/>Manapacheri post<br/>Melur taluk<br/>Madurai 625103<br/>Kottampatti to Natham road</address>
-      <a className="boutique-directions" href={maps} target="_blank" rel="noreferrer"><MapPin aria-hidden="true"/>Get Directions<ArrowRight aria-hidden="true"/></a>
+      <address>{support.address}</address>
+      {maps&&<a className="boutique-directions" href={maps} target="_blank" rel="noreferrer"><MapPin aria-hidden="true"/>Get Directions<ArrowRight aria-hidden="true"/></a>}
      </div>
     </article>
     <div className="contact-options" aria-label="Contact options">
-     <a className="contact-card" href={whatsapp} target="_blank" rel="noreferrer">
+     {whatsapp&&<a className="contact-card" href={whatsapp} target="_blank" rel="noreferrer">
       <span className="contact-card-icon"><MessageCircle aria-hidden="true"/></span>
       <span className="contact-card-copy"><strong>WhatsApp</strong><small>Chat with our team.</small></span>
       <ChevronRight className="contact-card-arrow" aria-hidden="true"/>
-     </a>
-     <a className="contact-card" href="tel:+916379582789">
+     </a>}
+     {support.supportPhone&&<a className="contact-card" href={`tel:${phoneHref}`}>
       <span className="contact-card-icon"><Phone aria-hidden="true"/></span>
-      <span className="contact-card-copy"><strong>Call Us</strong><small>+91 63795 82789</small></span>
+      <span className="contact-card-copy"><strong>Call Us</strong><small>{support.supportPhone}</small></span>
       <ChevronRight className="contact-card-arrow" aria-hidden="true"/>
-     </a>
-     <a className="contact-card" href="mailto:nilacollection66@gmail.com">
+     </a>}
+     {support.contactEmail&&<a className="contact-card" href={`mailto:${support.contactEmail}`}>
       <span className="contact-card-icon"><Mail aria-hidden="true"/></span>
-      <span className="contact-card-copy"><strong>Email Us</strong><small>nilacollection66@gmail.com</small></span>
+      <span className="contact-card-copy"><strong>Email Us</strong><small>{support.contactEmail}</small></span>
       <ChevronRight className="contact-card-arrow" aria-hidden="true"/>
-     </a>
+     </a>}
      <a className="contact-card" href={instagram} target="_blank" rel="noreferrer">
       <span className="contact-card-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg></span>
       <span className="contact-card-copy"><strong>Instagram</strong><small>Explore our latest collections.</small></span>
@@ -713,7 +741,7 @@ function useScrollReveal(pathname:string){useEffect(()=>{const elements=document
 
 function ScrollToTop(){const {pathname}=useLocation();useEffect(()=>{window.history.scrollRestoration='manual';window.scrollTo(0,0);window.scrollTo({top:0,left:0,behavior:'instant' as ScrollBehavior})},[pathname]);return null}
 
-export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart);const [products,setProducts]=useState<Product[]>([]);const [productsStatus,setProductsStatus]=useState<'loading'|'ready'|'error'>('loading');const [searchOpen,setSearchOpen]=useState(false);const [bannerSlides,setBannerSlides]=useState<BannerSlide[]>(DEFAULT_BANNER_SLIDES);const [categoryImages,setCategoryImages]=useState<CategoryImage[]>(()=>normalizeCategoryImages([]));const [cartNotice,setCartNotice]=useState('');const location=useLocation()
+export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart);const [products,setProducts]=useState<Product[]>([]);const [productsStatus,setProductsStatus]=useState<'loading'|'ready'|'error'>('loading');const [searchOpen,setSearchOpen]=useState(false);const [bannerSlides,setBannerSlides]=useState<BannerSlide[]>(DEFAULT_BANNER_SLIDES);const [categoryImages,setCategoryImages]=useState<CategoryImage[]>(()=>normalizeCategoryImages([]));const [cartNotice,setCartNotice]=useState('');const [supportSettings,setSupportSettings]=useState(DEFAULT_POLICY_SUPPORT);const location=useLocation()
  useEffect(()=>{localStorage.setItem('nila-cart',JSON.stringify(cart))},[cart]);useEffect(()=>{
   let active=true
   const refreshProducts=async()=>{
@@ -733,7 +761,7 @@ export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart
   window.addEventListener('focus',refreshProducts)
   return()=>{active=false;window.removeEventListener('focus',refreshProducts)}
  },[location.pathname])
- useEffect(()=>{fetch('/api/settings').then(r=>r.ok?r.json():Promise.reject(new Error('Unable to load store settings'))).then(settings=>{if(Array.isArray(settings.banners)&&settings.banners.length)setBannerSlides(settings.banners);setCategoryImages(normalizeCategoryImages(settings.categoryImages))}).catch(error=>console.error('Unable to load banner settings',error))},[])
+ useEffect(()=>{fetch('/api/settings').then(r=>r.ok?r.json():Promise.reject(new Error('Unable to load store settings'))).then(settings=>{if(Array.isArray(settings.banners)&&settings.banners.length)setBannerSlides(settings.banners);setCategoryImages(normalizeCategoryImages(settings.categoryImages));setSupportSettings(current=>({...current,...settings}))}).catch(error=>console.error('Unable to load banner settings',error))},[])
  useEffect(()=>{if(!cartNotice)return;const timer=window.setTimeout(()=>setCartNotice(''),2200);return()=>window.clearTimeout(timer)},[cartNotice])
  const navigate=useNavigate();const closeSearch=useCallback(()=>setSearchOpen(false),[]);const add=(p:Product,q=1)=>setCart(old=>{const found=old.find(i=>i.product._id===p._id);const next=found?old.map(i=>i.product._id===p._id?{...i,quantity:Math.min(i.quantity+q,p.stockQuantity)}:i):[...old,{product:p,quantity:Math.min(q,p.stockQuantity)}];localStorage.setItem('nila-cart',JSON.stringify(next));setCartNotice(`${p.name} added to cart`);return next});
  useScrollReveal(location.pathname)
@@ -743,11 +771,11 @@ export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart
   <ScrollToTop/>
   {!isAdmin&&<Header cartCount={cart.reduce((n,i)=>n+i.quantity,0)} searchOpen={searchOpen} onOpenSearch={()=>setSearchOpen(true)}/>}
   <AdminToastProvider>
-   <Routes><Route path="/" element={<Home products={products} onAdd={add} categoryImages={categoryImages}/>}/><Route path="/collections" element={<Collections products={products} onAdd={add} slides={bannerSlides} categoryImages={categoryImages}/>}/><Route path="/products/:slug" element={<ProductPage products={products} onAdd={(p,q)=>add(p,q)}/>}/><Route path="/about" element={<AboutPage/>}/><Route path="/contact" element={<ContactPage/>}/><Route path="/cart" element={<Cart cart={cart} setCart={setCart} onCheckout={()=>navigate('/checkout')}/>}/><Route path="/checkout" element={<Checkout cart={cart}/>}/><Route path="/order-confirmation/:orderId" element={<OrderConfirmation/>}/><Route path="/admin/*" element={<Admin/>}/></Routes>
+   <Routes><Route path="/" element={<Home products={products} onAdd={add} categoryImages={categoryImages}/>}/><Route path="/collections" element={<Collections products={products} onAdd={add} slides={bannerSlides} categoryImages={categoryImages}/>}/><Route path="/products/:slug" element={<ProductPage products={products} onAdd={(p,q)=>add(p,q)}/>}/><Route path="/about" element={<AboutPage/>}/><Route path="/contact" element={<ContactPage support={supportSettings}/>}/><Route path="/privacy-policy" element={<PolicyPage/>}/><Route path="/terms-and-conditions" element={<PolicyPage/>}/><Route path="/refund-and-cancellation-policy" element={<PolicyPage/>}/><Route path="/shipping-and-delivery-policy" element={<PolicyPage/>}/><Route path="/cart" element={<Cart cart={cart} setCart={setCart} onCheckout={()=>navigate('/checkout')}/>}/><Route path="/checkout" element={<Checkout cart={cart} support={supportSettings}/>}/><Route path="/order-confirmation/:orderId" element={<OrderConfirmation support={supportSettings}/>}/><Route path="/admin/*" element={<Admin/>}/></Routes>
   </AdminToastProvider>
   {searchOpen&&!isAdmin&&<GlobalSearch products={products} productsStatus={productsStatus} onClose={closeSearch}/>}
   {cartNotice&&!isAdmin&&<div className="cart-toast" role="status" aria-live="polite"><span>✓</span>{cartNotice}</div>}
-  {!isAdmin&&<Footer/>}
+  {!isAdmin&&<Footer support={supportSettings}/>}
   {!isAdmin&&<MobileBottomNav cartCount={cart.reduce((n,i)=>n+i.quantity,0)}/>}
   {!isAdmin&&showFloatingSocial&&<FloatingSocialButtons/>}
  </>

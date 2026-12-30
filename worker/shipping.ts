@@ -15,3 +15,22 @@ export const isShippingPartnerAvailableInState=(partner:ShippingPartner,state:In
 export const isPositiveInteger=(value:unknown):value is number=>Number.isSafeInteger(value)&&Number(value)>0
 export const isNonNegativeInteger=(value:unknown):value is number=>Number.isSafeInteger(value)&&Number(value)>=0
 export const isPinCode=(value:unknown):value is string=>typeof value==='string'&&/^[1-9]\d{5}$/.test(value)
+
+export const calculateWeightShippingCharge=(totalWeightGrams:number,ratePerKgPaise:number)=>{
+ if(!isPositiveInteger(totalWeightGrams)||!isNonNegativeInteger(ratePerKgPaise))return null
+ const billedWeightKg=Math.ceil(totalWeightGrams/1000)
+ const shippingChargePaise=billedWeightKg*ratePerKgPaise
+ if(!Number.isSafeInteger(shippingChargePaise))return null
+ return{billedWeightKg,shippingChargePaise}
+}
+
+export const calculateTotalWeightGrams=(items:readonly {weightGrams:number;quantity:number}[])=>{
+ if(!items.length)return null
+ let totalWeightGrams=0
+ for(const item of items){
+  if(!isPositiveInteger(item.weightGrams)||!isPositiveInteger(item.quantity))return null
+  totalWeightGrams+=item.weightGrams*item.quantity
+  if(!Number.isSafeInteger(totalWeightGrams))return null
+ }
+ return totalWeightGrams
+}

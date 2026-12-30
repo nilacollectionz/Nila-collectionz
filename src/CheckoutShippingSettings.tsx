@@ -8,10 +8,10 @@ type Tab='rates'|'calculator'
 type DeliveryPartner='ST Courier'|'India Post'
 type ShippingRates=Record<DeliveryPartner,number>
 type RateInputs=Record<DeliveryPartner,string>
-type ShippingCalculation={state:string;sareeQuantity:number;ratePerSareePaise:number;shippingChargePaise:number}
+type ShippingCalculation={state:string;totalWeightGrams:number;billedWeightKg:number;ratePerKgPaise:number;shippingChargePaise:number}
 
 const DELIVERY_PARTNERS:DeliveryPartner[]=['ST Courier','India Post']
-const EXAMPLE_QUANTITIES=[1,2,3,4,5]
+const EXAMPLE_WEIGHTS=[0.5,1,1.25,2.4,3.2]
 
 async function api<T>(path:string,init?:RequestInit):Promise<T>{
  const response=await fetch(path,{...init,headers:{...(init?.headers||{}),...(init?.body?{'content-type':'application/json'}:{})}})
@@ -35,7 +35,7 @@ function parseRate(value:string):number|null{
 }
 
 function rateError(value:string):string|null{
- if(!value.trim())return'Enter a rate per saree.'
+ if(!value.trim())return'Enter a rate per kilogram.'
  const rupees=Number(value)
  if(!Number.isFinite(rupees)||rupees<0)return'Rate must be a non-negative amount.'
  if(parseRate(value)===null)return'Use a rate with no more than two decimal places.'
@@ -63,7 +63,7 @@ function ParcelIllustration(){
 }
 
 function CheckoutSteps(){
- const steps=['Customer adds sarees to the cart.','Total saree quantity is calculated automatically.','Customer selects ST Courier or India Post.','Shipping charges are based on quantity and courier rate.']
+ const steps=['Product weights and quantities are combined into a shipment weight.','Any fractional kilogram is rounded up.','Customer selects ST Courier or India Post.','The courier rate is applied per billable kilogram.']
  return <ol className="ship-steps">{steps.map((step,index)=><li key={step}><span className="ship-step-number">{index+1}</span><span>{step}</span></li>)}</ol>
 }
 
@@ -76,7 +76,7 @@ export default function CheckoutShippingSettings(){
  const [ratesLoading,setRatesLoading]=useState(true)
  const [ratesSaving,setRatesSaving]=useState(false)
  const [calculating,setCalculating]=useState(false)
- const [calculator,setCalculator]=useState({state:'',deliveryPartner:'' as DeliveryPartner|'',sareeQuantity:''})
+ const [calculator,setCalculator]=useState({state:'',deliveryPartner:'' as DeliveryPartner|'',weightKg:''})
  const [calculation,setCalculation]=useState<ShippingCalculation|null>(null)
  const availableCalculatorPartners:DeliveryPartner[]=!isIndianState(calculator.state)?[]:isStCourierAvailableInState(calculator.state)?DELIVERY_PARTNERS:['India Post']
  const parsedRates={'ST Courier':parseRate(rates['ST Courier']),'India Post':parseRate(rates['India Post'])}
@@ -86,10 +86,10 @@ export default function CheckoutShippingSettings(){
 
  useEffect(()=>{
   let active=true
-  api<{ratesPerSareePaise:ShippingRates}>('/api/admin/shipping/rates').then(result=>{
+  api<{ratesPerKgPaise:ShippingRates}>('/api/admin/shipping/rates').then(result=>{
    if(active){
-    setRates(rateToInput(result.ratesPerSareePaise))
-    setSavedRates(result.ratesPerSareePaise)
+    setRates(rateToInput(result.ratesPerKgPaise))
+    setSavedRates(result.ratesPerKgPaise)
     setRatesLoaded(true)
    }
   }).catch(error=>{if(active)notify('error',error instanceof Error?error.message:'Unable to load shipping rates')}).finally(()=>{if(active)setRatesLoading(false)})
@@ -99,9 +99,9 @@ export default function CheckoutShippingSettings(){
  const refreshRates=async()=>{
   setRatesLoading(true)
   try{
-   const result=await api<{ratesPerSareePaise:ShippingRates}>('/api/admin/shipping/rates')
-   setRates(rateToInput(result.ratesPerSareePaise))
-   setSavedRates(result.ratesPerSareePaise)
+   const result=await api<{ratesPerKgPaise:ShippingRates}>('/api/admin/shipping/rates')
+   setRates(rateToInput(result.ratesPerKgPaise))
+   setSavedRates(result.ratesPerKgPaise)
    setRatesLoaded(true)
   }catch(error){notify('error',error instanceof Error?error.message:'Unable to load shipping rates')}
   finally{setRatesLoading(false)}
@@ -112,9 +112,9 @@ export default function CheckoutShippingSettings(){
   const ratesInPaise:ShippingRates={'ST Courier':parsedRates['ST Courier']!,'India Post':parsedRates['India Post']!}
   setRatesSaving(true)
   try{
-   const result=await api<{success:boolean;ratesPerSareePaise:ShippingRates}>('/api/admin/shipping/rates',{method:'PUT',body:JSON.stringify({ratesPerSareePaise:ratesInPaise})})
-   setRates(rateToInput(result.ratesPerSareePaise))
-   setSavedRates(result.ratesPerSareePaise)
+   const result=await api<{success:boolean;ratesPerKgPaise:ShippingRates}>('/api/admin/shipping/rates',{method:'PUT',body:JSON.stringify({ratesPerKgPaise:ratesInPaise})})
+   setRates(rateToInput(result.ratesPerKgPaise))
+   setSavedRates(result.ratesPerKgPaise)
    setRatesLoaded(true)
    notify('success','Shipping rates updated successfully.')
   }catch(error){notify('error',error instanceof Error?error.message:'Unable to save shipping rates.')}
@@ -130,15 +130,17 @@ export default function CheckoutShippingSettings(){
    notify('error','Choose a delivery method.')
    return
   }
-  const sareeQuantity=Number(calculator.sareeQuantity)
-  if(!calculator.sareeQuantity.trim()||!Number.isSafeInteger(sareeQuantity)||sareeQuantity<=0){
-   notify('error','Enter a positive whole-number saree quantity.')
+  const weightText=calculator.weightKg.trim()
+  const weightKg=Number(weightText)
+  const totalWeightGrams=Math.round(weightKg*1000)
+  if(!/^\d+(?:\.\d{1,3})?$/.test(weightText)||!Number.isSafeInteger(totalWeightGrams)||totalWeightGrams<=0){
+   notify('error','Enter a shipment weight greater than zero with up to three decimal places.')
    return
   }
   setCalculating(true)
   setCalculation(null)
   try{
-   const result=await api<ShippingCalculation>('/api/admin/shipping/calculate',{method:'POST',body:JSON.stringify({...calculator,sareeQuantity})})
+   const result=await api<ShippingCalculation>('/api/admin/shipping/calculate',{method:'POST',body:JSON.stringify({state:calculator.state,deliveryPartner:calculator.deliveryPartner,totalWeightGrams})})
    setCalculation(result)
   }catch(error){notify('error',error instanceof Error?error.message:'Unable to calculate shipping.')}
   finally{setCalculating(false)}
@@ -158,7 +160,7 @@ export default function CheckoutShippingSettings(){
   <div className="ship-content-layout">
    {tab==='rates'?<section className="ship-card ship-rate-card">
     <div className="ship-rate-card-heading">
-     <div><h3>Shipping Rates</h3><p>Set per-saree delivery charges for both couriers.</p></div>
+     <div><h3>Shipping Rates</h3><p>Set delivery charges per kilogram for both couriers.</p></div>
      <ParcelIllustration/>
     </div>
     {ratesLoading?<div className="ship-rate-status"><span className="ship-loading-spinner"/>Loading saved rates…</div>:!ratesLoaded?<div className="ship-rate-status ship-rate-status-error"><span>Saved rates could not be loaded.</span><button type="button" onClick={()=>void refreshRates()}>Try again</button></div>:<div className="ship-courier-list">
@@ -170,11 +172,11 @@ export default function CheckoutShippingSettings(){
         <span className="ship-courier-copy"><strong>{partner}</strong><small>{partner==='ST Courier'?'Available in Tamil Nadu, Karnataka & Kerala':'Pan-India Delivery'}</small></span>
        </div>
        <label className="ship-rate-entry">
-        <span className="ship-rate-label">Rate per saree</span>
+        <span className="ship-rate-label">Rate per kilogram</span>
         <span className={`ship-rate-control${error?' invalid':''}`}>
          <span className="ship-rate-currency">₹</span>
-         <input aria-label={`${partner} rate per saree`} aria-invalid={Boolean(error)} inputMode="decimal" type="number" min="0" step="0.01" value={rates[partner]} onChange={event=>setRates(current=>({...current,[partner]:event.target.value}))}/>
-         <span className="ship-rate-unit">/ saree</span>
+         <input aria-label={`${partner} rate per kilogram`} aria-invalid={Boolean(error)} inputMode="decimal" type="number" min="0" step="0.01" value={rates[partner]} onChange={event=>setRates(current=>({...current,[partner]:event.target.value}))}/>
+         <span className="ship-rate-unit">/ kg</span>
         </span>
         {error&&<small className="ship-rate-error" role="alert">{error}</small>}
        </label>
@@ -182,20 +184,20 @@ export default function CheckoutShippingSettings(){
      })}
     </div>}
     <div className="ship-rate-footer">
-     <p className="ship-rate-note"><Info size={18}/><span>Shipping charges are calculated based on the total number of sarees in the order and the selected courier rate.</span></p>
+     <p className="ship-rate-note"><Info size={18}/><span>Shipping is calculated from each product’s configured weight and quantity. Any fraction of a kilogram is rounded up.</span></p>
      <button type="button" className="ship-primary" disabled={ratesLoading||ratesSaving||!ratesLoaded||hasRateErrors} onClick={()=>void saveRates()}><Save size={16}/>{ratesSaving?'Saving…':'Save Shipping Rates'}</button>
     </div>
    </section>:<section className="ship-card ship-calculator-card">
-    <div className="ship-card-title"><div><h3>Shipping Calculator</h3><p>Calculate a charge using the saved courier rate.</p></div></div>
+    <div className="ship-card-title"><div><h3>Shipping Calculator</h3><p>Calculate a charge using the shipment weight and saved courier rate.</p></div></div>
     <div className="ship-calculator-fields">
      <label>State<select aria-label="State" value={calculator.state} onChange={event=>{const state=event.target.value;setCalculator(current=>({...current,state,deliveryPartner:state?(isStCourierAvailableInState(state)&&current.deliveryPartner==='ST Courier'?'ST Courier':'India Post'):''}));setCalculation(null)}}><option value="">Select a state or union territory</option>{INDIAN_STATES_AND_UTS.map(state=><option key={state} value={state}>{state}</option>)}</select></label>
      <label>Delivery Method<select aria-label="Delivery Method" value={calculator.deliveryPartner} disabled={!calculator.state} onChange={event=>{setCalculator(current=>({...current,deliveryPartner:event.target.value as DeliveryPartner}));setCalculation(null)}}><option value="">Select a state first</option>{availableCalculatorPartners.map(partner=><option key={partner} value={partner}>{partner}</option>)}</select></label>
-     <label>Number of Sarees<input aria-label="Number of Sarees" type="number" min="1" step="1" value={calculator.sareeQuantity} onChange={event=>{setCalculator(current=>({...current,sareeQuantity:event.target.value}));setCalculation(null)}} placeholder="e.g. 3"/></label>
+     <label>Total Shipment Weight (kg)<input aria-label="Total Shipment Weight (kg)" type="number" min="0.001" step="0.001" value={calculator.weightKg} onChange={event=>{setCalculator(current=>({...current,weightKg:event.target.value}));setCalculation(null)}} placeholder="e.g. 1.25"/></label>
      <button type="button" className="ship-primary ship-calculate-button" disabled={calculating} onClick={()=>void runCalculator()}>{calculating?'Calculating…':'Calculate'}</button>
     </div>
     {calculation&&<div className="ship-calculation-result">
-     <div><span>Sarees</span><strong className="ship-number">{calculation.sareeQuantity}</strong></div>
-     <div><span>Rate per Saree</span><strong className="ship-number">{formatRupees(calculation.ratePerSareePaise)}</strong></div>
+     <div><span>Shipment Weight</span><strong className="ship-number">{(calculation.totalWeightGrams/1000).toLocaleString('en-IN')} kg</strong></div>
+     <div><span>Billable Weight</span><strong className="ship-number">{calculation.billedWeightKg} kg × {formatRupees(calculation.ratePerKgPaise)}/kg</strong></div>
      <div className="ship-calculation-charge"><span>Shipping Charge</span><strong className="ship-number">{formatRupees(calculation.shippingChargePaise)}</strong></div>
     </div>}
    </section>}
@@ -208,11 +210,12 @@ export default function CheckoutShippingSettings(){
      <div className="ship-example-heading"><span className="ship-side-title-icon"><Calculator size={18}/></span><h3>Example</h3><span className={`ship-example-status${previewChanged?' is-preview':''}`}>{ratesLoaded?previewChanged?'Unsaved preview':'Current saved rates':'Rates unavailable'}</span></div>
      <div className="ship-example-table-wrap">
       <table className="ship-example-table">
-       <thead><tr><th>Saree Quantity</th><th>ST Courier{parsedRates['ST Courier']===null?'':` (${formatRupees(parsedRates['ST Courier'],true)}/saree)`}</th><th>India Post{parsedRates['India Post']===null?'':` (${formatRupees(parsedRates['India Post'],true)}/saree)`}</th></tr></thead>
-       <tbody>{EXAMPLE_QUANTITIES.map(quantity=>{
+      <thead><tr><th>Shipment Weight</th><th>ST Courier{parsedRates['ST Courier']===null?'':` (${formatRupees(parsedRates['ST Courier'],true)}/kg)`}</th><th>India Post{parsedRates['India Post']===null?'':` (${formatRupees(parsedRates['India Post'],true)}/kg)`}</th></tr></thead>
+      <tbody>{EXAMPLE_WEIGHTS.map(weight=>{
         const stRate=parsedRates['ST Courier']
         const postRate=parsedRates['India Post']
-        return <tr key={quantity}><td className="ship-number">{quantity} {quantity===1?'Saree':'Sarees'}</td><td className="ship-number">{ratesLoaded&&stRate!==null?formatRupees(stRate*quantity,true):'—'}</td><td className="ship-number">{ratesLoaded&&postRate!==null?formatRupees(postRate*quantity,true):'—'}</td></tr>
+       const billableKg=Math.ceil(weight)
+       return <tr key={weight}><td className="ship-number">{weight} kg → {billableKg} kg billed</td><td className="ship-number">{ratesLoaded&&stRate!==null?formatRupees(stRate*billableKg,true):'—'}</td><td className="ship-number">{ratesLoaded&&postRate!==null?formatRupees(postRate*billableKg,true):'—'}</td></tr>
        })}</tbody>
       </table>
      </div>
