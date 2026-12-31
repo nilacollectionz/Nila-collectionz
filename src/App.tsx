@@ -14,6 +14,7 @@ import { AdminToastProvider } from './AdminToasts'
 import { useAdminToasts } from './useAdminToasts'
 import PolicyPage from './PolicyPage'
 import { DEFAULT_POLICY_SUPPORT, POLICY_IDS, POLICY_VERSION, type PolicySupportSettings } from './policy-content'
+import { ProductDescription } from './ProductDescription'
 
 export type Product = { _id:string; name:string; slug:string; sku:string; description:string; price:number; originalPrice?:number; stockQuantity:number; color?:string; category?:string; fabricDetails?:string; careInstructions?:string; images:{url:string;alt:string;isMain:boolean;position:number}[]; isFeatured:boolean; isActive:boolean; createdAt:string }
 export type CartItem = { product:Product; quantity:number }
@@ -307,7 +308,7 @@ function ProductPage({products,onAdd}:{products:Product[];onAdd:(p:Product,quant
    <p className="sku">SKU: {p.sku}</p>
    <p className="detail-price"><strong>{formatINR(p.price)}</strong>{p.originalPrice&&p.originalPrice>p.price&&<del>{formatINR(p.originalPrice)}</del>}{discount>0&&<span className="discount-badge">{discount}% OFF</span>}</p>
    <p className={available?'stock-text':'stock-text unavailable'}><span/> {available?'Available':'Out of Stock'}</p>
-   {p.description&&<p className="product-description">{p.description}</p>}
+   {p.description&&<ProductDescription description={p.description}/>}
    <div className="product-specifications">{p.fabricDetails&&<dl><dt>Fabric</dt><dd>{p.fabricDetails}</dd></dl>}{p.color&&<dl><dt>Colour</dt><dd>{p.color}</dd></dl>}{p.careInstructions&&<dl><dt>Care</dt><dd>{p.careInstructions}</dd></dl>}</div>
    {available?<>
     <div className="buy-row"><div className="qty" aria-label="Quantity"><button type="button" aria-label="Decrease quantity" disabled={qty<=1} onClick={()=>setQty(value=>Math.max(1,value-1))}><Minus aria-hidden="true"/></button><span aria-live="polite">{qty}</span><button type="button" aria-label="Increase quantity" disabled={qty>=99} onClick={()=>setQty(value=>Math.min(99,value+1))}><Plus aria-hidden="true"/></button></div><button className="button product-add-button" onClick={()=>onAdd(p,qty)}><ShoppingBag aria-hidden="true"/> Add to Cart</button></div>
@@ -421,6 +422,7 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
  const cartQuoteKey=cartQuoteItems.map(item=>`${item.productId}:${item.quantity}`).join(',')
  const quoteKey=isIndianState(shippingState)&&/^[1-9]\d{5}$/.test(shippingPin)&&cartQuoteItems.length?`${shippingState}|${shippingPin}|${cartQuoteKey}`:''
  const quoteOptions=quoteState?.key===quoteKey?quoteState.options:null
+ const deliveryQuotePending=Boolean(quoteKey&&!quoteOptions)
  const availableDeliveryMethods=useMemo<DeliveryMethod[]>(()=>{
   if(!isIndianState(shippingState))return[]
   return isStCourierAvailableInState(shippingState)?DELIVERY_METHODS:['India Post']
@@ -599,17 +601,22 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
     <div className="checkout-section-heading checkout-delivery-heading"><span>02</span><div><h2>Delivery Method</h2><p>Choose your preferred delivery service.</p></div></div>
     <fieldset className="checkout-delivery-options">
      <legend className="sr-only">Delivery method</legend>
-     {availableDeliveryMethods.map(partner=>{
+     {DELIVERY_METHODS.map(partner=>{
       const quote=quoteOptions?.[partner]?.quote
+      const supportedForState=isIndianState(shippingState)&&(partner==='India Post'||isStCourierAvailableInState(shippingState))
+      const loading=deliveryQuotePending&&supportedForState&&availableDeliveryMethods.includes(partner)
+      const locationUnsupported=isIndianState(shippingState)&&!supportedForState
+      const quoteFailed=Boolean(quoteOptions?.[partner]?.error)
       const Icon=partner==='ST Courier'?Truck:Mail
-      return <label className={`checkout-delivery-option${deliveryMethod===partner?' active':''}${!quote?' unavailable':''}`} key={partner}>
+      return <label className={`checkout-delivery-option${deliveryMethod===partner?' active':''}${!quote||locationUnsupported?' unavailable':''}`} key={partner} aria-busy={loading}>
        <input type="radio" name="deliveryMethod" value={partner} required disabled={!quote||submitting} checked={deliveryMethod===partner} onChange={()=>selectDeliveryMethod(partner)}/>
        <span className="checkout-delivery-icon"><Icon aria-hidden="true"/></span>
-       <span className="checkout-delivery-text"><strong>{partner}</strong><small>{quote?formatShippingINR(quote.shippingChargePaise):quoteOptions?.[partner]?.error?'Unavailable':'Calculating…'}</small></span>
+       <span className="checkout-delivery-text"><strong>{partner}</strong><small>{quote?formatShippingINR(quote.shippingChargePaise):loading?<><span className="checkout-delivery-spinner" aria-hidden="true"/>Calculating…</>:locationUnsupported?'Unavailable for this state':quoteFailed?'Unavailable':'Quote required'}</small></span>
        <span className="checkout-delivery-radio" aria-hidden="true"/>
       </label>
      })}
     </fieldset>
+    {!quoteKey&&<p className="checkout-shipping-prompt" role="status">Select your state and enter your PIN code to view available delivery options and shipping charges.</p>}
     <div className="checkout-section-heading checkout-payment-heading"><span>03</span><div><h2>Payment Method</h2><p>Choose how you would like to pay.</p></div></div>
     <fieldset className="checkout-payment-options">
      <legend className="sr-only">Payment method</legend>
@@ -744,7 +751,7 @@ function useScrollReveal(pathname:string){useEffect(()=>{const elements=document
 
 function ScrollToTop(){const {pathname}=useLocation();useEffect(()=>{window.history.scrollRestoration='manual';window.scrollTo(0,0);window.scrollTo({top:0,left:0,behavior:'instant' as ScrollBehavior})},[pathname]);return null}
 
-export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart);const [products,setProducts]=useState<Product[]>([]);const [productsStatus,setProductsStatus]=useState<'loading'|'ready'|'error'>('loading');const [searchOpen,setSearchOpen]=useState(false);const [bannerSlides,setBannerSlides]=useState<BannerSlide[]>(DEFAULT_BANNER_SLIDES);const [categoryImages,setCategoryImages]=useState<CategoryImage[]>(()=>normalizeCategoryImages([]));const [cartNotice,setCartNotice]=useState('');const [supportSettings,setSupportSettings]=useState(DEFAULT_POLICY_SUPPORT);const location=useLocation()
+export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart);const [products,setProducts]=useState<Product[]>([]);const [productsStatus,setProductsStatus]=useState<'loading'|'ready'|'error'>('loading');const [searchOpen,setSearchOpen]=useState(false);const [bannerSlides,setBannerSlides]=useState<BannerSlide[]>(DEFAULT_BANNER_SLIDES);const [categoryImages,setCategoryImages]=useState<CategoryImage[]>(()=>normalizeCategoryImages(undefined));const [cartNotice,setCartNotice]=useState('');const [supportSettings,setSupportSettings]=useState(DEFAULT_POLICY_SUPPORT);const location=useLocation()
  useEffect(()=>{localStorage.setItem('nila-cart',JSON.stringify(cart))},[cart]);useEffect(()=>{
   let active=true
   const refreshProducts=async()=>{
@@ -764,7 +771,30 @@ export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart
   window.addEventListener('focus',refreshProducts)
   return()=>{active=false;window.removeEventListener('focus',refreshProducts)}
  },[location.pathname])
- useEffect(()=>{fetch('/api/settings').then(r=>r.ok?r.json():Promise.reject(new Error('Unable to load store settings'))).then(settings=>{if(Array.isArray(settings.banners)&&settings.banners.length)setBannerSlides(settings.banners);setCategoryImages(normalizeCategoryImages(settings.categoryImages));setSupportSettings(current=>({...current,...settings}))}).catch(error=>console.error('Unable to load banner settings',error))},[])
+ useEffect(()=>{
+  let active=true
+  let settingsRequest:AbortController|null=null
+  const applySettings=(settings:any)=>{
+   if(Array.isArray(settings.banners)&&settings.banners.length)setBannerSlides(settings.banners)
+   setCategoryImages(normalizeCategoryImages(settings.categoryImages))
+   setSupportSettings(current=>({...current,...settings}))
+  }
+  const refreshSettings=()=>{
+   settingsRequest?.abort()
+   const controller=new AbortController()
+   settingsRequest=controller
+   void fetch('/api/settings',{cache:'no-store',signal:controller.signal}).then(response=>response.ok?response.json():Promise.reject(new Error('Unable to load store settings'))).then(settings=>{if(active&&!controller.signal.aborted)applySettings(settings)}).catch(error=>{if(active&&!controller.signal.aborted)console.error('Unable to load banner settings',error)})
+  }
+  const handleSettingsUpdated=(event:Event)=>{
+   const detail=(event as CustomEvent<{banners?:BannerSlide[];categoryImages?:CategoryImage[]}>).detail
+   settingsRequest?.abort()
+   if(detail)applySettings(detail)
+  }
+  refreshSettings()
+  window.addEventListener('focus',refreshSettings)
+  window.addEventListener('nila:store-settings-updated',handleSettingsUpdated)
+  return()=>{active=false;settingsRequest?.abort();window.removeEventListener('focus',refreshSettings);window.removeEventListener('nila:store-settings-updated',handleSettingsUpdated)}
+ },[])
  useEffect(()=>{if(!cartNotice)return;const timer=window.setTimeout(()=>setCartNotice(''),2200);return()=>window.clearTimeout(timer)},[cartNotice])
  const navigate=useNavigate();const closeSearch=useCallback(()=>setSearchOpen(false),[]);const add=(p:Product,q=1)=>setCart(old=>{const found=old.find(i=>i.product._id===p._id);const next=found?old.map(i=>i.product._id===p._id?{...i,quantity:Math.min(i.quantity+q,p.stockQuantity)}:i):[...old,{product:p,quantity:Math.min(q,p.stockQuantity)}];localStorage.setItem('nila-cart',JSON.stringify(next));setCartNotice(`${p.name} added to cart`);return next});
  useScrollReveal(location.pathname)
@@ -779,7 +809,7 @@ export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart
   {searchOpen&&!isAdmin&&<GlobalSearch products={products} productsStatus={productsStatus} onClose={closeSearch}/>}
   {cartNotice&&!isAdmin&&<div className="cart-toast" role="status" aria-live="polite"><span>✓</span>{cartNotice}</div>}
   {!isAdmin&&<Footer support={supportSettings}/>}
-  {!isAdmin&&<MobileBottomNav cartCount={cart.reduce((n,i)=>n+i.quantity,0)}/>}
+  {!isAdmin&&location.pathname!=='/checkout'&&<MobileBottomNav cartCount={cart.reduce((n,i)=>n+i.quantity,0)}/>}
   {!isAdmin&&showFloatingSocial&&<FloatingSocialButtons/>}
  </>
 }

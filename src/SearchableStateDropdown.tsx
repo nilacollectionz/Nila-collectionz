@@ -16,6 +16,7 @@ type DropdownPosition = {
  top: number
  width: number
  maxHeight: number
+ viewportHeight: number
 }
 
 export default function SearchableStateDropdown({ value, onChange }: Props) {
@@ -34,6 +35,7 @@ export default function SearchableStateDropdown({ value, onChange }: Props) {
  }, [query])
 
  const close = useCallback(() => {
+  searchRef.current?.blur()
   setOpen(false)
   setQuery('')
   triggerRef.current?.focus()
@@ -46,8 +48,16 @@ export default function SearchableStateDropdown({ value, onChange }: Props) {
   const mobile = window.matchMedia('(max-width: 767px)').matches
   setIsMobile(current => current === mobile ? current : mobile)
   if (mobile) {
-   const nextPosition = { left: 0, top: 0, width: trigger.getBoundingClientRect().width, maxHeight: Math.min(620, window.innerHeight * 0.78) }
-   setPosition(current => current && current.left === nextPosition.left && current.top === nextPosition.top && current.width === nextPosition.width && current.maxHeight === nextPosition.maxHeight ? current : nextPosition)
+   const viewport = window.visualViewport
+   const viewportHeight = viewport?.height ?? window.innerHeight
+   const nextPosition = {
+    left: 0,
+    top: viewport?.offsetTop ?? 0,
+    width: (viewport?.width ?? window.innerWidth) - 20,
+    maxHeight: Math.max(160, Math.min(620, viewportHeight - 24)),
+    viewportHeight,
+   }
+   setPosition(current => current && current.left === nextPosition.left && current.top === nextPosition.top && current.width === nextPosition.width && current.maxHeight === nextPosition.maxHeight && current.viewportHeight === nextPosition.viewportHeight ? current : nextPosition)
    return
   }
 
@@ -64,8 +74,8 @@ export default function SearchableStateDropdown({ value, onChange }: Props) {
    ? Math.min(window.innerHeight - availableSpace - edge, rect.bottom + gap)
    : Math.max(edge, rect.top - availableSpace - gap)
 
-  const nextPosition = { left, top, width, maxHeight: availableSpace }
-  setPosition(current => current && current.left === nextPosition.left && current.top === nextPosition.top && current.width === nextPosition.width && current.maxHeight === nextPosition.maxHeight ? current : nextPosition)
+  const nextPosition = { left, top, width, maxHeight: availableSpace, viewportHeight: window.innerHeight }
+  setPosition(current => current && current.left === nextPosition.left && current.top === nextPosition.top && current.width === nextPosition.width && current.maxHeight === nextPosition.maxHeight && current.viewportHeight === nextPosition.viewportHeight ? current : nextPosition)
  }, [])
 
  const openMenu = () => {
@@ -114,7 +124,14 @@ export default function SearchableStateDropdown({ value, onChange }: Props) {
  useEffect(() => {
   if (!open) return
 
-  const previousOverflow = document.body.style.overflow
+  const scrollY = window.scrollY
+  const previousBodyStyles = {
+   overflow: document.body.style.overflow,
+   position: document.body.style.position,
+   top: document.body.style.top,
+   width: document.body.style.width,
+  }
+  const previousRootOverflow = document.documentElement.style.overflow
   const closeOnEscape = (event: KeyboardEvent) => {
    if (event.key === 'Escape') {
     event.preventDefault()
@@ -123,9 +140,18 @@ export default function SearchableStateDropdown({ value, onChange }: Props) {
   }
 
   document.body.style.overflow = 'hidden'
+  document.body.style.position = 'fixed'
+  document.body.style.top = `-${scrollY}px`
+  document.body.style.width = '100%'
+  document.documentElement.style.overflow = 'hidden'
   window.addEventListener('keydown', closeOnEscape)
   return () => {
-   document.body.style.overflow = previousOverflow
+   document.body.style.overflow = previousBodyStyles.overflow
+   document.body.style.position = previousBodyStyles.position
+   document.body.style.top = previousBodyStyles.top
+   document.body.style.width = previousBodyStyles.width
+   document.documentElement.style.overflow = previousRootOverflow
+   window.scrollTo(0, scrollY)
    window.removeEventListener('keydown', closeOnEscape)
   }
  }, [close, open])
@@ -135,19 +161,21 @@ export default function SearchableStateDropdown({ value, onChange }: Props) {
 
   const initialFrame = window.requestAnimationFrame(() => {
    updatePosition()
-   searchRef.current?.focus()
+   if (!window.matchMedia('(max-width: 767px)').matches) searchRef.current?.focus()
   })
   const handleViewportChange = () => updatePosition()
   window.addEventListener('resize', handleViewportChange)
   window.addEventListener('scroll', handleViewportChange, true)
   window.visualViewport?.addEventListener('resize', handleViewportChange)
+  window.visualViewport?.addEventListener('scroll', handleViewportChange)
   return () => {
    window.cancelAnimationFrame(initialFrame)
    window.removeEventListener('resize', handleViewportChange)
    window.removeEventListener('scroll', handleViewportChange, true)
    window.visualViewport?.removeEventListener('resize', handleViewportChange)
+   window.visualViewport?.removeEventListener('scroll', handleViewportChange)
   }
- }, [open, updatePosition])
+ }, [isMobile, open, updatePosition])
 
  const revealActiveOption = useCallback(() => {
    const list = listRef.current
@@ -202,6 +230,7 @@ export default function SearchableStateDropdown({ value, onChange }: Props) {
   {open&&createPortal(
    <div
     className={`checkout-state-backdrop${isMobile ? ' is-mobile' : ''}`}
+    style={isMobile && position ? { top: position.top, height: position.viewportHeight } : undefined}
     onPointerDown={event => {
      if (event.target === event.currentTarget) close()
     }}

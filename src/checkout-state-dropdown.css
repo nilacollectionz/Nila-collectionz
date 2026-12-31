@@ -24,14 +24,15 @@
 @keyframes checkout-state-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
 @media(max-width:767px){
  .checkout-state-trigger{height:46px;font-size:16px}
- .checkout-state-backdrop{display:flex;align-items:flex-end;justify-content:center;padding:0 10px calc(108px + env(safe-area-inset-bottom));background:rgba(35,27,20,.32);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
- .checkout-state-dialog,.checkout-state-dialog.is-mobile{position:relative;left:auto;top:auto;width:100%;max-height:min(78dvh,620px);border-radius:18px;background:#fffdf9;box-shadow:0 16px 42px rgba(41,35,31,.2);animation:checkout-state-sheet-in .2s ease-out}
- .checkout-state-mobile-heading{min-height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:1px solid #eee7de}
+ .checkout-state-backdrop{inset:0 0 auto;display:flex;align-items:flex-end;justify-content:center;padding:12px 10px max(12px,env(safe-area-inset-bottom));background:rgba(35,27,20,.32);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);overscroll-behavior:contain;touch-action:none}
+ .checkout-state-dialog,.checkout-state-dialog.is-mobile{position:relative;left:auto;top:auto;width:100%;max-height:min(78dvh,620px);border-radius:18px;background:#fffdf9;box-shadow:0 16px 42px rgba(41,35,31,.2);animation:checkout-state-sheet-in .2s ease-out;touch-action:auto}
+ .checkout-state-mobile-heading{min-height:54px;flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:1px solid #eee7de}
  .checkout-state-mobile-heading h2{margin:0;color:#29231f;font-family:'Cormorant Garamond',serif;font-size:22px;font-weight:600}
- .checkout-state-search{min-height:54px;padding:7px 12px;border-bottom:1px solid #eee7de}
+ .checkout-state-mobile-heading button{width:44px;height:44px;flex-basis:44px}
+ .checkout-state-search{min-height:54px;flex:0 0 auto;padding:7px 12px;border-bottom:1px solid #eee7de}
  .checkout-state-search input{height:40px;font-size:16px}
  .checkout-state-desktop-close{display:none}
- .checkout-state-options{padding:7px 9px 10px}
+ .checkout-state-options{flex:1 1 auto;padding:7px 9px 10px;overscroll-behavior:contain;touch-action:pan-y}
  .checkout-state-option{min-height:48px;padding:11px 12px;font-size:15px}
 }
 @keyframes checkout-state-sheet-in{from{opacity:.7;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}

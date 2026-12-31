@@ -14,6 +14,7 @@ import CheckoutShippingSettings from './CheckoutShippingSettings'
 import ShippingLabelsManager from './ShippingLabelsManager'
 import { AdminToastProvider } from './AdminToasts'
 import { useAdminToasts } from './useAdminToasts'
+import { ProductDescriptionEditor } from './ProductDescription'
 import './admin-products.css'
 import './admin-overview.css'
 import './orders-redesign.css'
@@ -721,7 +722,7 @@ function ProductForm(){
        <label>Colour<input name="color" defaultValue={product?.color||''} placeholder="Select colour"/></label>
        <label>Fabric Details<input name="fabricDetails" defaultValue={product?.fabricDetails||''} placeholder="Enter fabric details"/></label>
        <label>Care Instructions<input name="careInstructions" defaultValue={product?.careInstructions||''} placeholder="Enter care instructions"/></label>
-       <label className="full">Description<textarea name="description" defaultValue={product?.description||''} placeholder="Describe the saree, weave and finish"/></label>
+       <ProductDescriptionEditor initialValue={product?.description||''}/>
       </div>
      </section>
      <section className={`admin-form-card product-images-card${id?' edit-product-images-card':''}`}>
@@ -1065,8 +1066,8 @@ function getCategoryDisplayTitle(category:CategoryImage){
  const title=category.title?.trim()||metadata?.title||category.id
  return metadata&&title.toLowerCase()===metadata.title.toLowerCase()?metadata.title.toLowerCase().replace(/\b\w/g,char=>char.toUpperCase()):title
 }
-type SortableCategoryCardProps={category:CategoryImage;position:number;uploading:boolean;disabled:boolean;onUpload:(id:string,file:File)=>void;onRemove:(id:string)=>void;onEditText:(id:string)=>void}
-function SortableCategoryCard({category,position,uploading,disabled,onUpload,onRemove,onEditText}:SortableCategoryCardProps){
+type SortableCategoryCardProps={category:CategoryImage;position:number;uploading:boolean;disabled:boolean;onUpload:(id:string,file:File)=>void;onRemove:(id:string)=>void;onDeleteCategory:(id:string)=>void;onEditText:(id:string)=>void}
+function SortableCategoryCard({category,position,uploading,disabled,onUpload,onRemove,onDeleteCategory,onEditText}:SortableCategoryCardProps){
  const {attributes,listeners,setNodeRef,setActivatorNodeRef,transform,transition,isDragging}=useSortable({id:category.id,disabled})
  const [menuOpen,setMenuOpen]=useState(false)
  const menuRef=useRef<HTMLDivElement|null>(null)
@@ -1085,7 +1086,7 @@ function SortableCategoryCard({category,position,uploading,disabled,onUpload,onR
    <button ref={setActivatorNodeRef} className="category-drag-handle" type="button" aria-label={`Drag ${displayTitle}`} {...attributes} {...listeners}><GripVertical/></button>
    <div className="category-card-menu" ref={menuRef}>
     <button className="category-menu-trigger" type="button" disabled={disabled} aria-expanded={menuOpen} aria-label={`Actions for ${displayTitle}`} onClick={()=>setMenuOpen(open=>!open)}><MoreHorizontal/></button>
-    {menuOpen&&<div className="category-action-menu"><button type="button" disabled={disabled} onClick={()=>{document.getElementById(`category-image-${category.id}`)?.click();setMenuOpen(false)}}><Pencil/> Edit Image</button><button type="button" disabled={disabled} onClick={()=>{onEditText(category.id);setMenuOpen(false)}}><Pencil/> Edit Text</button>{category.image&&<button type="button" className="danger" disabled={disabled} onClick={()=>{if(window.confirm(`Remove the ${displayTitle} category image?`))onRemove(category.id);setMenuOpen(false)}}><Trash2/> Delete</button>}</div>}
+    {menuOpen&&<div className="category-action-menu"><button type="button" disabled={disabled} onClick={()=>{document.getElementById(`category-image-${category.id}`)?.click();setMenuOpen(false)}}><Pencil/> Edit Image</button><button type="button" disabled={disabled} onClick={()=>{onEditText(category.id);setMenuOpen(false)}}><Pencil/> Edit Text</button>{category.image&&<button type="button" className="danger" disabled={disabled} onClick={()=>{if(window.confirm(`Remove the ${displayTitle} category image?`))onRemove(category.id);setMenuOpen(false)}}><Trash2/> Remove Image</button>}<button type="button" className="danger" disabled={disabled} onClick={()=>{onDeleteCategory(category.id);setMenuOpen(false)}}><Trash2/> Delete Category</button></div>}
    </div>
   </div>
   <div className="category-image-preview">{category.image?<img src={category.image} alt={`${displayTitle} preview`}/>:<div><ImagePlus/><span>No image uploaded</span></div>}</div>
@@ -1122,7 +1123,7 @@ function AdminSettings(){
  const [passwordSaving,setPasswordSaving]=useState(false)
  const [passwordMessage,setPasswordMessage]=useState<{type:'success'|'error';text:string}|null>(null)
  const [slides,setSlides]=useState<BannerSlide[]>(DEFAULT_BANNER_SLIDES)
- const [categoryImages,setCategoryImages]=useState<CategoryImage[]>(()=>normalizeCategoryImages([]))
+ const [categoryImages,setCategoryImages]=useState<CategoryImage[]>(()=>normalizeCategoryImages(undefined))
  const [loading,setLoading]=useState(true)
  const [saving,setSaving]=useState(false)
  const [uploadingIndex,setUploadingIndex]=useState<number|null>(null)
@@ -1241,7 +1242,7 @@ function AdminSettings(){
   }catch(error){notify('error',error instanceof Error?error.message:'Unable to add category.')}
   finally{imageUploadInProgress.current=false;setAddingCategory(false)}
  }
- const save=async(e:FormEvent)=>{e.preventDefault();if(activeTab==='checkout')return;if(imageUploadInProgress.current){setMessageType('error');setMessage('Wait for image uploads to finish before saving.');return}if(!slides.length||slides.some(slide=>!slide.image.trim()||!slide.title.trim()||!slide.buttonText.trim()||!slide.link.trim())){setMessageType('error');setMessage('Each banner needs an image, title, button text and destination.');return}if(slides.some(slide=>!slide.link.startsWith('/')||slide.link.startsWith('//'))){setMessageType('error');setMessage('Banner destinations must be internal paths beginning with /.');return}setSaving(true);setMessage('');try{const response=await adminFetch('/api/admin/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({banners:slides,categoryImages})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Unable to save settings');setSettings((current:any)=>({...current,banners:slides,categoryImages}));setCategoryDirty(false);notify('success','Settings saved. Updates are live.','Settings saved')}catch(error){notify('error',error instanceof Error?error.message:'Unable to save settings.')}finally{setSaving(false)}}
+ const save=async(e:FormEvent)=>{e.preventDefault();if(activeTab==='checkout')return;if(imageUploadInProgress.current){setMessageType('error');setMessage('Wait for image uploads to finish before saving.');return}if(!slides.length||slides.some(slide=>!slide.image.trim()||!slide.title.trim()||!slide.buttonText.trim()||!slide.link.trim())){setMessageType('error');setMessage('Each banner needs an image, title, button text and destination.');return}if(slides.some(slide=>!slide.link.startsWith('/')||slide.link.startsWith('//'))){setMessageType('error');setMessage('Banner destinations must be internal paths beginning with /.');return}setSaving(true);setMessage('');try{const response=await adminFetch('/api/admin/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({banners:slides,categoryImages})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Unable to save settings');setSettings((current:any)=>({...current,banners:slides,categoryImages}));setCategoryDirty(false);window.dispatchEvent(new CustomEvent('nila:store-settings-updated',{detail:{banners:slides,categoryImages}}));notify('success','Settings saved. Updates are live.','Settings saved')}catch(error){notify('error',error instanceof Error?error.message:'Unable to save settings.')}finally{setSaving(false)}}
  const savePassword=async()=>{
   if(passwordSaving)return
   if(passwordFields.newPassword.length<12){setPasswordMessage({type:'error',text:'New password must contain at least 12 characters.'});return}
@@ -1345,7 +1346,7 @@ function AdminSettings(){
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({active,over}:DragEndEvent)=>{if(over&&active.id!==over.id){setCategoryImages(current=>{const oldIndex=current.findIndex(item=>item.id===active.id);const newIndex=current.findIndex(item=>item.id===over.id);return arrayMove(current,oldIndex,newIndex)});setCategoryDirty(true)}}}>
      <SortableContext items={categoryImages.map(category=>category.id)} strategy={rectSortingStrategy}>
       <div className="category-image-editors">
-       {categoryImages.map((category,index)=><SortableCategoryCard key={category.id} category={category} position={index+1} uploading={uploadingCategoryId===category.id} disabled={imageUploadBusy} onUpload={(id,file)=>void uploadCategoryImage(id,file)} onEditText={openCategoryTitleEdit} onRemove={id=>{updateCategoryImage(id,{image:'',imageKey:undefined});notify('info','Image removed. Save settings to publish the change.')}}/> )}
+       {categoryImages.map((category,index)=><SortableCategoryCard key={category.id} category={category} position={index+1} uploading={uploadingCategoryId===category.id} disabled={imageUploadBusy} onUpload={(id,file)=>void uploadCategoryImage(id,file)} onEditText={openCategoryTitleEdit} onRemove={id=>{updateCategoryImage(id,{image:'',imageKey:undefined});notify('info','Image removed. Save settings to publish the change.')}} onDeleteCategory={id=>{const category=categoryImages.find(item=>item.id===id);if(category&&window.confirm(`Delete the ${getCategoryDisplayTitle(category)} category? Save settings to publish the change.`)){setCategoryImages(current=>current.filter(item=>item.id!==id));setCategoryDirty(true);notify('info','Category removed. Save settings to publish the change.')}}}/>)}
       </div>
      </SortableContext>
     </DndContext>

@@ -29,6 +29,15 @@ const app = new Hono<{ Bindings: Bindings; Variables:{adminUser:AdminUserRecord;
 
 const normalizeEmail=(value:unknown)=>String(value??'').trim().toLowerCase()
 const sameText=(left:unknown,right:unknown)=>String(left??'').trim().toLocaleLowerCase()===String(right??'').trim().toLocaleLowerCase()
+const sanitizeRazorpayLogText=(value:unknown,sensitiveValues:unknown[]=[]):string=>{
+ const redactable=sensitiveValues.filter((entry):entry is string=>typeof entry==='string'&&entry.length>2)
+ let text=Array.from(String(value??'').replace(/[\r\n\t]/g,' ')).filter(character=>{
+  const code=character.charCodeAt(0)
+  return code>=32&&code!==127
+ }).join('').replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[redacted-email]').replace(/\b(?:\+?91[\s-]?)?[6-9]\d(?:[\s-]?\d){8}\b/g,'[redacted-phone]').replace(/\bBearer\s+\S+/gi,'Bearer [redacted]').replace(/\b[A-Za-z0-9_-]{32,}\b/g,'[redacted-token]')
+ if(redactable.length)text=text.replace(new RegExp(redactable.map(entry=>entry.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gi'),'[redacted]')
+ return text.replace(/\s+/g,' ').trim().slice(0,300)
+}
 
 export class AppDatabase extends DurableObject<Env> {
   private loadDocuments(collection:string) {
@@ -1169,6 +1178,7 @@ app.get('/api/admin/orders',async c=>ok(c,await db(c.env,'find',['orders',{}])))
 const adminOrderFilter=(id:string)=>({$or:[{orderNumber:id},{_id:id}]})
 app.get('/api/admin/orders/:id',async c=>{const order=await db(c.env,'findOne',['orders',adminOrderFilter(c.req.param('id'))]);return order?ok(c,order):error(c,'Order not found',404)})
 app.get('/api/admin/settings',async c=>{
+ c.header('Cache-Control','no-store')
  const settings=await db(c.env,'findOne',['storeSettings',{key:'primary'}])
  return ok(c,{...settings,...storeSupportSettings(settings)})
 })
@@ -1346,9 +1356,7 @@ app.put('/api/admin/settings',async c=>{
   }
   let categoryImages=existing?.categoryImages
   if(body.categoryImages!==undefined){
-    const fixedCategoryIds=['kachi-cotton','mul-cotton','sungadi-cotton','khadi-cotton','tissue','wedding-collections']
     if(!Array.isArray(body.categoryImages))return error(c,'Invalid Discover category configuration',400)
-    if(!fixedCategoryIds.every(id=>body.categoryImages.some((entry:any)=>entry?.id===id)))return error(c,'Existing Discover categories must be preserved',400)
     const seen=new Set<string>()
     categoryImages=[]
     for(const category of body.categoryImages){
@@ -1499,10 +1507,35 @@ app.post('/api/payments/create-order',async c=>{
  if(!orderTokenMatches(String(order.accessToken||''),String(body.accessToken||'')))return error(c,'Unauthorized order access',403)
  if(!order.stockReserved||Number(order.stockReservationExpiresAt)<=Date.now())return error(c,'This checkout reservation has expired. Please return to your cart and try again.',410)
  if(!isOrderShippingSnapshotValid(order))return error(c,'The saved delivery method or shipping charge is invalid',409)
+ const missingCredentials=['RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET'].filter(name=>!c.env[name as 'RAZORPAY_KEY_ID'|'RAZORPAY_KEY_SECRET']?.trim())
+ if(missingCredentials.length){
+  console.error('Razorpay order creation blocked: credentials are not configured',{missingCredentials})
+  return error(c,'Payment service is not configured',503)
+ }
+ const amountPaise=Math.round(Number(order.total)*100)
+ if(!Number.isSafeInteger(amountPaise)||amountPaise<=0)return error(c,'Unable to create payment order',500)
+ if(order.razorpayOrderId)return ok(c,{key:c.env.RAZORPAY_KEY_ID,razorpayOrderId:order.razorpayOrderId,amount:amountPaise,currency:'INR'})
  const auth=btoa(`${c.env.RAZORPAY_KEY_ID}:${c.env.RAZORPAY_KEY_SECRET}`)
- const res=await fetch('https://api.razorpay.com/v1/orders',{method:'POST',headers:{Authorization:`Basic ${auth}`,'content-type':'application/json'},body:JSON.stringify({amount:Math.round(order.total*100),currency:'INR',receipt:order.orderNumber,expire_by:Math.floor(Number(order.stockReservationExpiresAt)/1000)})})
- if(!res.ok)return error(c,'Unable to create payment order',502)
+ let res:Response
+ try{
+  res=await fetch('https://api.razorpay.com/v1/orders',{method:'POST',headers:{Authorization:`Basic ${auth}`,'content-type':'application/json'},body:JSON.stringify({amount:amountPaise,currency:'INR',receipt:order.orderNumber})})
+ }catch{
+  console.error('Razorpay order creation failed',{status:null,code:'NETWORK_ERROR',description:sanitizeRazorpayLogText('Razorpay API request failed before receiving an HTTP response',[c.env.RAZORPAY_KEY_ID,c.env.RAZORPAY_KEY_SECRET,order.accessToken,order.reservationToken])})
+  return error(c,'Unable to create payment order',502)
+ }
+ if(!res.ok){
+  const failure=await res.json<any>().catch(()=>null)
+  const providerError=failure?.error||{}
+  const sensitiveValues=[c.env.RAZORPAY_KEY_ID,c.env.RAZORPAY_KEY_SECRET,order.accessToken,order.reservationToken,...Object.values(order.customer||{})]
+  const code=sanitizeRazorpayLogText(providerError.code,sensitiveValues).replace(/[^A-Za-z0-9_.-]/g,'').slice(0,80)||'UNKNOWN'
+  console.error('Razorpay order creation failed',{status:res.status,code,description:sanitizeRazorpayLogText(providerError.description,sensitiveValues)||'No description provided'})
+  return error(c,'Unable to create payment order',502)
+ }
  const rz=await res.json<any>()
+ if(!rz?.id||Number(rz.amount)!==amountPaise||rz.currency!=='INR'){
+  console.error('Razorpay order creation returned an unexpected response',{status:res.status,code:'INVALID_RESPONSE',description:'The returned order ID, amount, or currency did not match the request'})
+  return error(c,'Unable to create payment order',502)
+ }
  await db(c.env,'updateOne',['orders',{orderNumber:order.orderNumber},{$set:{razorpayOrderId:rz.id,updatedAt:new Date().toISOString()}}])
  return ok(c,{key:c.env.RAZORPAY_KEY_ID,razorpayOrderId:rz.id,amount:rz.amount,currency:'INR'})
 })
@@ -1547,6 +1580,7 @@ app.post('/api/payments/webhook',async c=>{
 })
 
 app.get('/api/settings',async c=>{
+ c.header('Cache-Control','no-store')
  const settings=await db(c.env,'findOne',['storeSettings',{key:'primary'}])
  if(settings){
   const deliveryPartners=settings.deliveryPartners&&typeof settings.deliveryPartners==='object'?settings.deliveryPartners:{}

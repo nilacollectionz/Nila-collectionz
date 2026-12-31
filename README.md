@@ -25,7 +25,7 @@ Run:
 
 `JWT_SECRET` signs administrator session cookies; `ADMIN_COOKIE_SECRET` is an optional dedicated signing secret. `ADMIN_USERNAME` and `ADMIN_PASSWORD` are used only to create the first administrator when the production Durable Object has no administrator records. The Worker hashes the password with bcrypt before storing it. Existing Durable Object administrator accounts are authoritative and are never overwritten by these environment secrets; changing the secrets does not reset an existing account.
 
-Set `RAZORPAY_KEY_ID` and `R2_PUBLIC_URL` as non-sensitive Worker variables in the Cloudflare dashboard. The Wrangler configuration preserves dashboard-managed variables during deployments.
+Set `RAZORPAY_KEY_ID` and `R2_PUBLIC_URL` as non-sensitive Worker variables in the Cloudflare dashboard. Use the Razorpay Test Mode Key ID with its matching Test Mode `RAZORPAY_KEY_SECRET` while validating checkout. The Wrangler configuration preserves dashboard-managed variables during deployments.
 
 ## SQLite Durable Object
 
@@ -43,7 +43,7 @@ The Worker stores products, orders, settings, contact messages and administrator
 
 ## Razorpay
 
-Use Razorpay test credentials during development. `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` authenticate API calls; configure the separate webhook signing secret as `RAZORPAY_WEBHOOK_SECRET`. Never expose either secret in frontend code.
+Use Razorpay Test Mode credentials during development and checkout verification. `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` must come from the same Razorpay account and mode; the Key ID is returned to the browser checkout, while the Key Secret remains server-side. Configure the separate webhook signing secret as `RAZORPAY_WEBHOOK_SECRET`. Never expose or commit the Key Secret or webhook secret.
 
 ## Admin
 

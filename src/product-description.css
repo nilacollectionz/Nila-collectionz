@@ -1,0 +1,135 @@
+.product-description-editor {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.product-description-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.product-description-editor-heading > label {
+  color: var(--admin-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.product-description-mode,
+.product-description-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.product-description-mode button,
+.product-description-toolbar button {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #e1d6c8;
+  border-radius: 6px;
+  background: #fffdf9;
+  color: #5b493d;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 6px 9px;
+}
+
+.product-description-mode button.active {
+  border-color: #895b4d;
+  background: #f3ece2;
+  color: #302722;
+}
+
+.product-description-mode svg,
+.product-description-toolbar svg {
+  width: 15px;
+  height: 15px;
+}
+
+.product-description-toolbar {
+  margin-bottom: 8px;
+}
+
+.product-description-editor textarea {
+  display: block;
+  min-height: 150px;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.product-description-help,
+.product-description-empty {
+  margin: 8px 0 0;
+  color: #81766a;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.product-description-preview {
+  min-height: 150px;
+  border: 1px solid #e1d6c8;
+  border-radius: 7px;
+  background: #fffdf9;
+  color: #55483d;
+  padding: 12px;
+}
+
+.product-description p {
+  margin: 0 0 0.9em;
+}
+
+.product-description p:last-child {
+  margin-bottom: 0;
+}
+
+.product-description h2,
+.product-description h3 {
+  color: #30251d;
+  font-family: 'Cormorant Garamond', serif;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.product-description h2 {
+  margin: 0.5em 0 0.35em;
+  font-size: 1.45em;
+}
+
+.product-description h3 {
+  margin: 0.5em 0 0.35em;
+  font-size: 1.25em;
+}
+
+.product-description ul,
+.product-description ol {
+  margin: 0.25em 0 0.9em;
+  padding-left: 1.5em;
+  text-align: left;
+}
+
+.product-description li {
+  padding-left: 0.15em;
+}
+
+.product-description li + li {
+  margin-top: 0.25em;
+}
+
+@media (max-width: 480px) {
+  .product-description-mode button,
+  .product-description-toolbar button {
+    min-height: 36px;
+    padding: 7px;
+  }
+
+  .product-description-toolbar button span {
+    font-size: 11px;
+  }
+}

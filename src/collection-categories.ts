@@ -17,11 +17,12 @@ export type CategoryImage = {
 }
 
 export function normalizeCategoryImages(value: unknown): CategoryImage[] {
-  const entries = Array.isArray(value)
+  const configured = Array.isArray(value)
+  const entries = configured
     ? value.filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
     : []
 
-  const known = new Map(COLLECTION_CATEGORIES.map(category => [category.id, category.title]))
+  const known = new Map<string, string>(COLLECTION_CATEGORIES.map(category => [category.id, category.title]))
   const seen = new Set<string>()
   const ordered: CategoryImage[] = []
   for (const entry of entries) {
@@ -30,18 +31,20 @@ export function normalizeCategoryImages(value: unknown): CategoryImage[] {
     seen.add(id)
     ordered.push({
       id,
-      title: typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : (known as Map<string,string>).get(id),
+      title: typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : known.get(id),
       image: typeof entry.image === 'string' ? entry.image : '',
       ...(typeof entry.imageKey === 'string' ? { imageKey: entry.imageKey } : {}),
     })
   }
-  for (const category of COLLECTION_CATEGORIES) {
-    if (seen.has(category.id)) continue
-    ordered.push({
-      id: category.id,
-      title: category.title,
-      image: category.id === 'wedding-collections' ? '/front-main-image.png' : '',
-    })
+  if (!configured) {
+    for (const category of COLLECTION_CATEGORIES) {
+      if (seen.has(category.id)) continue
+      ordered.push({
+        id: category.id,
+        title: category.title,
+        image: category.id === 'wedding-collections' ? '/front-main-image.png' : '',
+      })
+    }
   }
   return ordered
 }
