@@ -72,6 +72,7 @@ test('merchant feed reflects published product price and stock without invented 
   description: 'A cotton saree.',
   price: 1999.5,
   stockQuantity: 0,
+  weightGrams: 500,
   category: 'kachi-cotton',
   fabricDetails: 'Cotton',
   images: [{ key: 'products/kachi.webp', isMain: true }],
@@ -80,8 +81,21 @@ test('merchant feed reflects published product price and stock without invented 
  assert.match(xml, /<g:id>product-id<\/g:id>/)
  assert.match(xml, /<g:price>2000\.00 INR<\/g:price>/)
  assert.match(xml, /<g:availability>out_of_stock<\/g:availability>/)
+ assert.match(xml, /<g:shipping_weight>500 g<\/g:shipping_weight>/)
  assert.match(xml, /<g:image_link>https:\/\/nilacollectionz\.in\/api\/images\/products\/kachi\.webp<\/g:image_link>/)
  assert.doesNotMatch(xml, /<g:(?:gtin|mpn|condition|rating)/)
+})
+
+test('merchant feed omits missing and invalid shipping weights without inventing values', () => {
+ const xml = renderMerchantFeed([undefined, 0, 0.5, -250].map((weightGrams, index) => ({
+  _id: `product-${index}`,
+  name: `Saree ${index}`,
+  slug: `saree-${index}`,
+  price: 1200,
+  weightGrams,
+ })))
+
+ assert.doesNotMatch(xml, /<g:shipping_weight>/)
 })
 
 test('public image URLs are HTTPS and R2 keys use the canonical image route', () => {

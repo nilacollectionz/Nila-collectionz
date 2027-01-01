@@ -14,6 +14,7 @@ export type SeoProduct = {
  slug: string
  isActive?: boolean
  sku?: string
+ weightGrams?: number
  description?: string
  price: number
  stockQuantity?: number
@@ -157,6 +158,7 @@ export function renderMerchantFeed(products: SeoProduct[]) {
   const image = absolutePublicImage(primarySeoImage(product))
   const id = product._id?.trim() || product.sku?.trim()
   const price = Number(product.price)
+  const shippingWeightGrams = Number(product.weightGrams)
   if (!id || !product.name?.trim() || !Number.isFinite(price) || price < 0) return ''
   const fields: Array<[string, string | undefined]> = [
    ['g:id', id],
@@ -165,6 +167,7 @@ export function renderMerchantFeed(products: SeoProduct[]) {
    ['g:link', `${SEO_ORIGIN}/products/${encodeURIComponent(product.slug)}`],
    ['g:image_link', image],
    ['g:availability', Number(product.stockQuantity) > 0 ? 'in_stock' : 'out_of_stock'],
+   ['g:shipping_weight', Number.isSafeInteger(shippingWeightGrams) && shippingWeightGrams > 0 ? `${shippingWeightGrams} g` : undefined],
    ['g:price', `${Math.round(price).toFixed(2)} INR`],
    ['g:brand', 'Nila Collectionz'],
    ['g:condition', ['new', 'used', 'refurbished'].includes(String(product.condition).toLowerCase()) ? String(product.condition).toLowerCase() : undefined],

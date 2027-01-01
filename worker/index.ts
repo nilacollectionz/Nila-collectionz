@@ -786,12 +786,15 @@ app.onError((err, c) => {
 
 app.use('*',requireCloudflareAccess)
 
-const publicSeoProduct=(product:any):SeoProduct=>({
+const publicSeoProduct=(product:any):SeoProduct=>{
+ const weightGrams=Number(product.weightGrams)
+ return{
  _id:String(product._id||''),
  name:String(product.name||''),
  slug:String(product.slug||''),
  isActive:product.isActive===true,
  ...(product.sku?{sku:String(product.sku)}:{}),
+ ...(Number.isSafeInteger(weightGrams)&&weightGrams>0?{weightGrams}:{}),
  ...(product.description?{description:String(product.description)}:{}),
  price:Number(product.price),
  stockQuantity:Number(product.stockQuantity||0),
@@ -809,7 +812,8 @@ const publicSeoProduct=(product:any):SeoProduct=>({
   ...(image?.isMain===true?{isMain:true}:{}),
   ...(Number.isFinite(Number(image?.position))?{position:Number(image.position)}:{}),
  })):[],
-})
+ }
+}
 
 const safeDecodeURIComponent=(value:string):string|null=>{
  try{return decodeURIComponent(value)}catch{return null}
