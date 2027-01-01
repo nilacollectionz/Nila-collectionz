@@ -23,14 +23,9 @@ const setLocalSecret = (name, value) => {
 }
 
 let secretsChanged = false
-if (!isUsableSecret(configuredValue('ADMIN_COOKIE_SECRET')) && !isUsableSecret(configuredValue('JWT_SECRET'))) {
-  setLocalSecret('ADMIN_COOKIE_SECRET', randomBytes(32).toString('hex'))
-  console.log('Created a random local admin signing secret in the git-ignored .dev.vars file.')
-  secretsChanged = true
-}
-if (!isUsableSecret(configuredValue('ADMIN_SETUP_TOKEN'))) {
-  setLocalSecret('ADMIN_SETUP_TOKEN', randomBytes(32).toString('hex'))
-  console.log('Created a one-time local admin setup token in the git-ignored .dev.vars file.')
+if (!isUsableSecret(configuredValue('JWT_SECRET'))) {
+  setLocalSecret('JWT_SECRET', randomBytes(32).toString('hex'))
+  console.log('Created a random local admin JWT secret in the git-ignored .dev.vars file.')
   secretsChanged = true
 }
 if (secretsChanged) {
@@ -48,6 +43,8 @@ const worker = run('wrangler/bin/wrangler.js', [
   resolve(projectRoot, 'wrangler.jsonc'),
   '--port',
   '8787',
+  '--var',
+  'CF_ACCESS_LOCAL_DEV_BYPASS:true',
 ])
 const vite = run('vite/bin/vite.js', process.argv.slice(2))
 

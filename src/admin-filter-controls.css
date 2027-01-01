@@ -1,0 +1,58 @@
+.admin-filter-date,.admin-filter-dropdown{position:relative;min-width:0}
+.admin-filter-date-trigger,.admin-filter-dropdown-trigger{width:100%;min-width:0;height:100%;display:flex;align-items:center;gap:8px;border:0;padding:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.admin-filter-date-trigger>svg:first-child,.admin-filter-dropdown-trigger>svg:first-child{width:16px;height:16px;flex:0 0 auto;color:#895b4d;stroke-width:1.8}
+.admin-filter-date-trigger>span,.admin-filter-dropdown-value{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admin-filter-date-placeholder{color:#91877e}
+.admin-filter-date-value{color:#302722}
+.admin-filter-chevron{width:14px;height:14px;flex:0 0 14px;color:#81766e;stroke-width:1.8;transition:transform .16s ease}
+.admin-filter-chevron.is-open{transform:rotate(180deg)}
+.admin-filter-dropdown-trigger:focus-visible,.admin-filter-date-trigger:focus-visible{outline:2px solid rgba(137,91,77,.55);outline-offset:3px;border-radius:6px}
+.orders-control .admin-filter-date-trigger,.orders-control .admin-filter-dropdown-trigger{font-family:'Plus Jakarta Sans',sans-serif;font-size:12px;font-weight:500;line-height:1.2}
+.orders-control .admin-filter-date-trigger>svg:first-child,.orders-control .admin-filter-dropdown-trigger>svg:first-child{width:16px;height:16px;color:#895b4d}
+.orders-control .admin-filter-chevron{width:14px;height:14px;flex-basis:14px}
+.orders-payment-field .admin-filter-dropdown-value{font-size:11px}
+.admin-filter-popover{z-index:12000;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;border:1px solid #e3d3c3;border-radius:12px;background:#fffaf4;color:#35271d;box-shadow:0 14px 36px rgba(48,32,21,.18);visibility:hidden;opacity:0;pointer-events:none;transform:translateY(-5px) scale(.985);transform-origin:top center;transition:opacity .15s ease,transform .15s ease,visibility 0s linear .16s}
+.admin-filter-popover.is-open{visibility:visible;opacity:1;pointer-events:auto;transform:translateY(0) scale(1);transition-delay:0s}
+.admin-filter-options{padding:6px}
+.admin-filter-option{width:100%;min-height:40px;display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;border-radius:8px;padding:8px 11px;background:transparent;color:#4b3b2e;font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:background-color .14s ease,color .14s ease}
+.admin-filter-option>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admin-filter-option:hover,.admin-filter-option:focus-visible{outline:0;background:#f3e7d9;color:#39271a}
+.admin-filter-option[aria-selected=true]{background:#ead8c5;color:#573a27;font-weight:700}
+.admin-filter-option svg{width:16px;height:16px;flex:0 0 16px;color:#895b4d}
+.admin-filter-calendar{padding:12px}
+.admin-filter-calendar-header{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;align-items:center;gap:6px;margin-bottom:10px}
+.admin-filter-calendar-header strong{color:#39271a;font-size:14px;font-weight:700;text-align:center}
+.admin-filter-calendar-header button{width:34px;height:34px;display:grid;place-items:center;border:1px solid #e4d5c6;border-radius:8px;background:#fffdf9;color:#684a35;cursor:pointer}
+.admin-filter-calendar-header button:hover{background:#f2e6d9}
+.admin-filter-calendar-header button:focus-visible,.admin-filter-calendar-footer button:focus-visible,.admin-filter-calendar-day:focus-visible{outline:2px solid #98603a;outline-offset:1px}
+.admin-filter-calendar-header button svg{width:17px;height:17px}
+.admin-filter-weekdays,.admin-filter-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.admin-filter-weekdays{margin-bottom:4px}
+.admin-filter-weekdays span{height:26px;display:grid;place-items:center;color:#8a7a6a;font-size:10px;font-weight:700}
+.admin-filter-calendar-day,.admin-filter-calendar-empty{width:100%;height:34px;display:grid;place-items:center}
+.admin-filter-calendar-day{border:1px solid transparent;border-radius:8px;background:transparent;color:#49392c;font:inherit;font-size:12px;cursor:pointer}
+.admin-filter-calendar-day:hover:not(:disabled){background:#f3e7d9}
+.admin-filter-calendar-day.is-today{border-color:#b89578}
+.admin-filter-calendar-day.is-selected{border-color:#74472e;background:#74472e;color:#fff;font-weight:700}
+.admin-filter-calendar-day.is-selected.is-today{box-shadow:inset 0 0 0 1px #fff}
+.admin-filter-calendar-day:disabled{color:#c3b9ae;cursor:default}
+.admin-filter-calendar-footer{display:flex;justify-content:space-between;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid #eadfd2}
+.admin-filter-calendar-footer button{min-height:32px;border:1px solid #dfcfbe;border-radius:8px;padding:0 12px;background:#fffdf9;color:#694b36;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.admin-filter-calendar-footer button:hover:not(:disabled){background:#f3e7d9}
+.admin-filter-calendar-footer button:disabled{opacity:.45;cursor:default}
+.shipping-manager-date,.shipping-manager-select{height:42px;min-width:0;display:flex;align-items:center;gap:8px;border:1px solid #e4d9ce;border-radius:8px;padding:0 10px;background:#fff;color:#35271d}
+.shipping-manager-date:hover,.shipping-manager-select:hover{border-color:#c9b9a9;background:#fffdf9}
+.shipping-manager-date:focus-within,.shipping-manager-select:focus-within{border-color:#895b4d;box-shadow:0 0 0 3px rgba(137,91,77,.1)}
+.shipping-manager-date .admin-filter-date-trigger,.shipping-manager-select .admin-filter-dropdown-trigger{gap:8px;font-size:12px}
+.shipping-manager-date .admin-filter-date-trigger>svg:first-child,.shipping-manager-select .admin-filter-dropdown-trigger>svg:first-child{width:16px;height:16px;flex:0 0 16px;color:#946f55}
+.shipping-manager-date .admin-filter-chevron,.shipping-manager-select .admin-filter-chevron{width:14px;height:14px;flex:0 0 14px;color:#786e65}
+.shipping-manager-select .admin-filter-dropdown-value{font-size:12px}
+@media(max-width:600px){
+ .admin-filter-popover{border-radius:11px}
+ .admin-filter-option{min-height:44px}
+ .admin-filter-calendar{padding:10px}
+ .admin-filter-calendar-day,.admin-filter-calendar-empty{height:36px}
+}
+@media(prefers-reduced-motion:reduce){
+ .admin-filter-popover,.admin-filter-chevron{transition:none}
+}

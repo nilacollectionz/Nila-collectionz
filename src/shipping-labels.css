@@ -286,7 +286,8 @@
     place-items: center;
     box-sizing: border-box;
     padding: 16px;
-    background: rgba(18, 14, 11, 0.68);
+    background: rgba(38, 27, 19, 0.68);
+    backdrop-filter: blur(3px);
 }
 
 .shipping-preview-modal {
@@ -299,11 +300,11 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid #d5d0ca;
+    border: 1px solid #e1d2c2;
     border-radius: 12px;
-    background: #fff;
-    color: #211810;
-    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.28);
+    background: #fffdf9;
+    color: #302015;
+    box-shadow: 0 20px 60px rgba(48, 32, 21, 0.28);
 }
 
 .shipping-preview-header {
@@ -312,9 +313,9 @@
     flex: 0 0 auto;
     align-items: center;
     gap: 18px;
-    border-bottom: 1px solid #e6e1db;
+    border-bottom: 1px solid #eadfd2;
     padding: 12px 18px;
-    background: #fff;
+    background: #fffaf4;
 }
 
 .shipping-preview-header > div {
@@ -324,13 +325,13 @@
 
 .shipping-preview-header h2 {
     margin: 0;
-    color: #211810;
+    color: #302015;
     font: 700 19px/1.2 Arial, Helvetica, sans-serif;
 }
 
 .shipping-preview-header p {
     margin: 4px 0 0;
-    color: #665b4d;
+    color: #786e65;
     font: 12px/1.3 Arial, Helvetica, sans-serif;
 }
 
@@ -339,18 +340,18 @@
     flex: 0 0 auto;
     align-items: center;
     gap: 8px;
-    color: #44392e;
+    color: #634a37;
     font: 12px Arial, Helvetica, sans-serif;
     white-space: nowrap;
 }
 
 .shipping-preview-per-sheet select {
     height: 34px;
-    border: 1px solid #d5d0ca;
-    border-radius: 7px;
+    border: 1px solid #ddcdbd;
+    border-radius: 8px;
     padding: 0 28px 0 9px;
-    background: #fff;
-    color: #211810;
+    background: #fffdf9;
+    color: #35271d;
     font: inherit;
 }
 
@@ -360,11 +361,22 @@
     display: grid;
     flex: 0 0 auto;
     place-items: center;
-    border: 1px solid #ded9d3;
+    border: 1px solid #ddcdbd;
     border-radius: 8px;
-    background: #fff;
-    color: #211810;
+    background: #fffdf9;
+    color: #634a37;
     cursor: pointer;
+}
+
+.shipping-preview-header > button:hover {
+    background: #f8f0e7;
+}
+
+.shipping-preview-header > button:focus-visible,
+.shipping-preview-per-sheet select:focus-visible,
+.shipping-preview-footer button:focus-visible {
+    outline: 2px solid #8b5635;
+    outline-offset: 2px;
 }
 
 .shipping-preview-header > button svg {
@@ -382,7 +394,7 @@
     overflow: auto;
     overscroll-behavior: contain;
     padding: 20px;
-    background: #ededed;
+    background: #f1e9df;
 }
 
 .shipping-preview-page-wrap {
@@ -397,7 +409,7 @@
     width: 194mm;
     display: flex;
     justify-content: space-between;
-    color: #44392e;
+    color: #634a37;
     font: 12px Arial, Helvetica, sans-serif;
 }
 
@@ -408,9 +420,9 @@
     align-items: center;
     justify-content: flex-end;
     gap: 9px;
-    border-top: 1px solid #e6e1db;
+    border-top: 1px solid #eadfd2;
     padding: 10px 18px;
-    background: #fff;
+    background: #fffaf4;
 }
 
 .shipping-preview-footer button {
@@ -419,13 +431,17 @@
     align-items: center;
     justify-content: center;
     gap: 7px;
-    border: 1px solid #cfc8c0;
+    border: 1px solid #ddcdbd;
     border-radius: 7px;
     padding: 0 14px;
-    background: #fff;
-    color: #211810;
+    background: #fffdf9;
+    color: #634a37;
     font: 600 12px Arial, Helvetica, sans-serif;
     cursor: pointer;
+}
+
+.shipping-preview-footer button:not(:disabled):hover {
+    background: #f8f0e7;
 }
 
 .shipping-preview-footer button svg {
@@ -434,9 +450,14 @@
 }
 
 .shipping-preview-footer .shipping-preview-primary {
-    border-color: #211810;
-    background: #211810;
+    border-color: #74472e;
+    background: #74472e;
     color: #fff;
+}
+
+.shipping-preview-footer .shipping-preview-primary:not(:disabled):hover {
+    border-color: #5f3925;
+    background: #5f3925;
 }
 
 .shipping-preview-footer button:disabled {

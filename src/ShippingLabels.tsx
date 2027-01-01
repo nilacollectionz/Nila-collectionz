@@ -3,12 +3,14 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Download, Printer, X } from 'lucide-react'
+import { getOrderDisplayNumber } from './order-numbers'
 import './shipping-labels.css'
 import printStyles from './shipping-labels.css?inline'
 
 export type ShippingLabelOrder = {
  _id: string
  orderNumber: string
+ displayOrderNumber?: string
  orderStatus?: string
  deliveryPartner?: string
  courierName?: string
@@ -45,7 +47,7 @@ const SHIPPING_LABEL_MIN_HEIGHT_MM = 53
 
 export function validateShippingLabel(order: ShippingLabelOrder, sender: SenderAddress): string[] {
  const issues: string[] = []
- const key = order.orderNumber || order._id
+ const key = getOrderDisplayNumber(order)
  if (!key?.trim()) issues.push('Shipping label cannot be generated because the order number is missing.')
  if (!order.customer?.name?.trim()) issues.push(`Shipping label cannot be generated for Order ${key} because the customer name is missing.`)
  const recipientAddress = [order.customer?.address, order.customer?.landmark, order.customer?.city, order.customer?.district, order.customer?.state].some(value => value?.trim())
@@ -121,7 +123,7 @@ function ShippingLabel({ order, sender }: { order: ShippingLabelOrder; sender: S
  const recipient = shippingAddressText(order)
  const courier = [order.deliveryPartner, order.shippingSnapshot?.deliveryPartner, order.courierName].find(value => value?.trim())?.trim() || COURIER_NOT_ASSIGNED
  const courierLabel = courier === COURIER_NOT_ASSIGNED ? courier : courier.toUpperCase()
- const orderNumber = order.orderNumber || order._id
+ const orderNumber = getOrderDisplayNumber(order)
  const orderFontSize = Math.max(7, Math.min(15, 15 - Math.max(0, orderNumber.length - 24) * 0.17))
  return <article className="shipping-label" style={{ minHeight: `${shippingLabelHeightMm(order, sender)}mm` }}>
   <header className="shipping-label-header">

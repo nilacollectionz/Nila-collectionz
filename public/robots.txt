@@ -1,3 +1,14 @@
 User-agent: *
 Allow: /
-Sitemap: https://your-domain.example/sitemap.xml
+Disallow: /admin
+Disallow: /api/admin/
+Disallow: /api/checkout/
+Disallow: /api/orders/
+Disallow: /api/payments/
+Disallow: /api/notifications/
+Allow: /api/images/
+Disallow: /cart
+Disallow: /checkout
+Disallow: /order-confirmation/
+Disallow: /collections?search=
+Sitemap: https://nilacollectionz.in/sitemap.xml

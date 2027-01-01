@@ -5,7 +5,28 @@
   "compatibility_date": "2026-11-26",
   "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,
-  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application" },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/",
+      "/collections*",
+      "/products/*",
+      "/about",
+      "/contact",
+      "/privacy-policy",
+      "/terms-and-conditions",
+      "/refund-and-cancellation-policy",
+      "/shipping-and-delivery-policy",
+      "/robots.txt",
+      "/sitemap*",
+      "/google-merchant-feed.xml",
+      "/api*",
+      "/admin",
+      "/admin/*"
+    ]
+  },
   "r2_buckets": [{ "binding": "PRODUCT_IMAGES", "bucket_name": "nila-collectionz-product-images" }],
   "durable_objects": { "bindings": [{ "name": "AppDatabase", "class_name": "AppDatabase" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AppDatabase"] }]

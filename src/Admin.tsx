@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { LayoutDashboard, Package, ShoppingBag, ShoppingCart, Settings, LogOut, MoreHorizontal, MoreVertical, Search, Plus, Eye, EyeOff, LogIn, LockKeyhole, Pencil, Trash2, Menu, X, ChevronDown, CircleAlert, CheckCircle2, Check, ImagePlus, CloudUpload, ArrowLeft, CalendarDays, ArrowUpDown, Phone, Mail, MapPin, House, UserRound, Copy, Truck, Save, RefreshCw, Download, Printer, ChevronLeft, ChevronRight, Clock3, BadgeCheck, PackageCheck, CircleDollarSign, FilterX, GripVertical, ExternalLink, Users, BarChart3, ShieldCheck, FileSpreadsheet, FileText, ChartNoAxesCombined, Tag, Layers } from 'lucide-react'
 import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
@@ -15,6 +15,9 @@ import ShippingLabelsManager from './ShippingLabelsManager'
 import { AdminToastProvider } from './AdminToasts'
 import { useAdminToasts } from './useAdminToasts'
 import { ProductDescriptionEditor } from './ProductDescription'
+import { getOrderDisplayNumber } from './order-numbers'
+import { AdminFilterDatePicker, AdminFilterDropdown } from './AdminFilterControls'
+import { getDateKeyInIst } from './date-filter-utils'
 import './admin-products.css'
 import './admin-overview.css'
 import './orders-redesign.css'
@@ -24,8 +27,26 @@ import './admin-redesign.css'
 const formatINR=(n:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(n)
 const formatShippingINR=(n:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2}).format(n)
 const ADMIN_UNAUTHORIZED_EVENT='nila-admin-unauthorized'
-let adminSessionRequest:Promise<Response>|null=null
-const checkAdminSession=()=>{if(!adminSessionRequest)adminSessionRequest=adminFetch('/api/admin/me').finally(()=>{adminSessionRequest=null});return adminSessionRequest}
+type AdminAuthStatus='checking'|'authenticated'|'unauthenticated'|'forbidden'|'error'
+let adminSessionRequest:Promise<AdminAuthStatus>|null=null
+const checkAdminAccess=()=>{
+ if(!adminSessionRequest)adminSessionRequest=(async()=>{
+  const adminResponse=await fetch('/api/admin/me')
+  if(adminResponse.ok)return'authenticated'
+  if(adminResponse.status===401)return'unauthenticated'
+  if(adminResponse.status===403)return'forbidden'
+  return'error'
+ })().finally(()=>{adminSessionRequest=null})
+ return adminSessionRequest
+}
+const safeAdminDestination=(value:string|null|undefined)=>{
+ if(!value||!value.startsWith('/admin')||value.startsWith('//')||value.includes('\\'))return'/admin'
+ try{
+  const parsed=new URL(value,window.location.origin)
+  if(parsed.origin!==window.location.origin||(parsed.pathname!=='/admin'&&!parsed.pathname.startsWith('/admin/')))return'/admin'
+  return`${parsed.pathname}${parsed.search}${parsed.hash}`
+ }catch{return'/admin'}
+}
 async function adminFetch(input:RequestInfo|URL,init?:RequestInit){const response=await fetch(input,init);if(response.status===401||response.status===403)window.dispatchEvent(new Event(ADMIN_UNAUTHORIZED_EVENT));return response}
 type UploadedAdminImage={key:string;url:string;alt?:string}
 async function uploadAdminImage(file:File):Promise<UploadedAdminImage>{const form=new FormData();form.append('file',file);const response=await adminFetch('/api/admin/upload',{method:'POST',body:form});const data=await response.json().catch(()=>null) as {key?:unknown;url?:unknown;alt?:unknown;error?:unknown}|null;if(!response.ok||!data||typeof data.key!=='string'||typeof data.url!=='string')throw new Error(typeof data?.error==='string'?data.error:'Unable to upload image');return{key:data.key,url:data.url,alt:typeof data.alt==='string'?data.alt:file.name}}
@@ -58,23 +79,26 @@ function carouselProductCategory(product:CarouselProductOption){
  const category=COLLECTION_CATEGORIES.find(item=>item.id===product.category)?.title||product.category||'Uncategorized'
  return category.toLowerCase().replace(/\b\w/g,char=>char.toUpperCase())
 }
-type AdminAuthStatus='checking'|'authenticated'|'unauthenticated'|'error'
 type AdminAuthContextValue={status:AdminAuthStatus;authenticate:()=>void;unauthenticate:()=>void;retry:()=>void}
 const AdminAuthContext=createContext<AdminAuthContextValue|null>(null)
 function useAdminAuth(){const context=useContext(AdminAuthContext);if(!context)throw new Error('Admin authentication context is missing');return context}
-function AdminAuthProvider({children}:{children:ReactNode}){const [status,setStatus]=useState<AdminAuthStatus>('checking');const requestId=useRef(0)
- const retry=useCallback(()=>{const id=++requestId.current;setStatus('checking');void checkAdminSession().then(response=>{if(id===requestId.current)setStatus(response.ok?'authenticated':response.status===401||response.status===403?'unauthenticated':'error')}).catch(()=>{if(id===requestId.current)setStatus('error')})},[])
+function AdminAuthProvider({children}:{children:ReactNode}){const [status,setStatus]=useState<AdminAuthStatus>('checking');const requestId=useRef(0);const location=useLocation()
+ const retry=useCallback(()=>{const id=++requestId.current;setStatus('checking');void checkAdminAccess().then(nextStatus=>{if(id===requestId.current)setStatus(nextStatus)}).catch(()=>{if(id===requestId.current)setStatus('error')})},[])
  const authenticate=useCallback(()=>{requestId.current++;setStatus('authenticated')},[])
  const unauthenticate=useCallback(()=>{requestId.current++;setStatus('unauthenticated')},[])
- useEffect(()=>{let active=true;const id=++requestId.current;const handleUnauthorized=()=>unauthenticate();window.addEventListener(ADMIN_UNAUTHORIZED_EVENT,handleUnauthorized);void checkAdminSession().then(response=>{if(active&&id===requestId.current)setStatus(response.ok?'authenticated':response.status===401||response.status===403?'unauthenticated':'error')}).catch(()=>{if(active&&id===requestId.current)setStatus('error')});return()=>{active=false;window.removeEventListener(ADMIN_UNAUTHORIZED_EVENT,handleUnauthorized)}},[unauthenticate])
+ useEffect(()=>{let active=true;const id=++requestId.current;const handleUnauthorized=()=>{const request=++requestId.current;void checkAdminAccess().then(nextStatus=>{if(active&&request===requestId.current)setStatus(nextStatus)}).catch(()=>{if(active&&request===requestId.current)setStatus('error')})};window.addEventListener(ADMIN_UNAUTHORIZED_EVENT,handleUnauthorized);void checkAdminAccess().then(nextStatus=>{if(active&&id===requestId.current)setStatus(nextStatus)}).catch(()=>{if(active&&id===requestId.current)setStatus('error')});return()=>{active=false;window.removeEventListener(ADMIN_UNAUTHORIZED_EVENT,handleUnauthorized)}},[location.pathname])
  return <AdminAuthContext.Provider value={{status,authenticate,unauthenticate,retry}}>{children}</AdminAuthContext.Provider>
 }
 function Login(){
+ const [searchParams]=useSearchParams()
+ const location=useLocation()
+ const navigate=useNavigate()
+ const {authenticate}=useAdminAuth()
+ const locationReturnTo=(location.state as {returnTo?:string}|null)?.returnTo
+ const returnTo=safeAdminDestination(searchParams.get('returnTo')||locationReturnTo)
  const [error,setError]=useState('')
  const [passwordVisible,setPasswordVisible]=useState(false)
  const [submitting,setSubmitting]=useState(false)
- const navigate=useNavigate()
- const {authenticate}=useAdminAuth()
  const submit=async(event:FormEvent<HTMLFormElement>)=>{
   event.preventDefault()
   if(submitting)return
@@ -84,7 +108,7 @@ function Login(){
   try{
    const response=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:form.get('username'),password:form.get('password')})})
    const data=await response.json().catch(()=>({}))
-   if(response.ok){authenticate();navigate('/admin',{replace:true})}
+   if(response.ok){authenticate();navigate(returnTo,{replace:true})}
    else setError(data.error||'Login failed')
   }catch{
    setError('Unable to reach the admin API')
@@ -112,7 +136,7 @@ function Login(){
   </form>
  </main>
 }
-function AdminTopbar({isMobile,drawerOpen,toggleSidebar,onLogout}:{isMobile:boolean;drawerOpen:boolean;toggleSidebar:()=>void;onLogout:()=>void}){
+function AdminTopbar({isMobile,drawerOpen,toggleSidebar,onLogout,onFullLogout}:{isMobile:boolean;drawerOpen:boolean;toggleSidebar:()=>void;onLogout:()=>void;onFullLogout:()=>void}){
  const location=useLocation()
  const navigate=useNavigate()
  const [query,setQuery]=useState('')
@@ -121,13 +145,12 @@ function AdminTopbar({isMobile,drawerOpen,toggleSidebar,onLogout}:{isMobile:bool
  const isEditProductPage=/^\/admin\/products\/[^/]+\/edit$/.test(location.pathname)
  const isCustomerPage=location.pathname==='/admin/customers'
  const isReportsPage=location.pathname.startsWith('/admin/reports')
- const isProductFormPage=isNewProductPage||isEditProductPage
  const page=isOrderDetails?{title:'Order Details',description:'View and manage complete order information.'}:location.pathname.startsWith('/admin/products')?{title:'Products',description:'Manage your boutique catalogue.'}:location.pathname.startsWith('/admin/orders')?{title:'Orders',description:'Manage and fulfil customer orders.'}:location.pathname.startsWith('/admin/customers')?{title:'Customers',description:'Manage customer profiles and purchase history.'}:location.pathname.startsWith('/admin/settings')?{title:'Store Settings',description:'Manage store details and account security.'}:{title:'Overview',description:'Manage your store and customer orders.'}
  const submit=(event:FormEvent)=>{event.preventDefault();const value=query.trim();if(!value)return;const target=location.pathname.startsWith('/admin/orders')?'/admin/orders':'/admin/products';navigate(`${target}?search=${encodeURIComponent(value)}`)}
  return <header className={`admin-topbar${isOrderDetails?' admin-order-details-topbar':''}${isNewProductPage?' add-product-topbar':''}${isEditProductPage?' edit-product-topbar':''}${isCustomerPage?' admin-customers-topbar':''}${isReportsPage?' admin-reports-topbar':''}`}>
-  <div className="admin-topbar-heading">{isMobile&&<button className="admin-mobile-toggle" type="button" aria-label={drawerOpen?'Close navigation menu':'Open navigation menu'} aria-expanded={drawerOpen} onClick={toggleSidebar}><Menu/></button>}{!isProductFormPage&&!isCustomerPage&&!isReportsPage&&<div><h1>{page.title}</h1><small>{page.description}</small></div>}</div>
+  <div className="admin-topbar-heading">{isMobile&&<button className="admin-mobile-toggle" type="button" aria-label={drawerOpen?'Close navigation menu':'Open navigation menu'} aria-expanded={drawerOpen} onClick={toggleSidebar}><Menu/></button>}{!isCustomerPage&&!isReportsPage&&<div><h1>{page.title}</h1><small>{page.description}</small></div>}</div>
   {isOrderDetails&&<nav className="admin-order-breadcrumb" aria-label="Breadcrumb"><Link to="/admin/orders">Orders</Link><ChevronRight aria-hidden="true"/><span aria-current="page">Order Details</span></nav>}
-  {location.pathname === '/admin' && <div className="admin-topbar-actions"><form className="admin-global-search" onSubmit={submit}><Search/><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search products or orders" aria-label="Search products or orders"/></form><details className="admin-profile-menu"><summary><span>A</span><div><strong>Admin</strong><small>Administrator</small></div><ChevronDown/></summary><div><button type="button" onClick={onLogout}><LogOut/> Logout</button></div></details></div>}
+  {location.pathname === '/admin' && <div className="admin-topbar-actions"><form className="admin-global-search" onSubmit={submit}><Search/><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search products or orders" aria-label="Search products or orders"/></form><details className="admin-profile-menu"><summary><span>A</span><div><strong>Admin</strong><small>Administrator</small></div><ChevronDown/></summary><div><button type="button" onClick={onLogout}><LogOut/> Logout</button>{window.location.origin==='https://nilacollectionz.in'&&<button type="button" onClick={onFullLogout}><ShieldCheck/> Full security logout</button>}</div></details></div>}
  </header>
 }
 function AdminShell({children}:{children:ReactNode}){
@@ -143,6 +166,7 @@ function AdminShell({children}:{children:ReactNode}){
  const closeMobileMenu=()=>{if(isMobile)setDrawerOpen(false)}
  const toggleSidebar=()=>{if(isMobile)setDrawerOpen(open=>!open);else setCollapsed(value=>!value)}
  const logout=async()=>{try{const response=await fetch('/api/admin/logout',{method:'POST'});if(!response.ok)throw new Error('Logout request failed');unauthenticate();navigate('/admin/login',{replace:true})}catch(error){console.error('Unable to log out of the admin panel',error)}}
+ const fullSecurityLogout=async()=>{try{const response=await fetch('/api/admin/logout',{method:'POST'});if(!response.ok)throw new Error('Application session logout failed');const accessLogout=new URL('/cdn-cgi/access/logout',window.location.origin);accessLogout.searchParams.set('returnTo',`${window.location.origin}/`);window.location.assign(accessLogout.toString())}catch(error){console.error('Unable to complete full security logout',error);window.alert('Unable to complete full security logout. Please retry.')}}
  return <div className={`admin-shell${collapsed?' sidebar-collapsed':''}${drawerOpen?' sidebar-drawer-open':''}`}>
   {isMobile&&drawerOpen&&<button className="admin-backdrop" type="button" aria-label="Close admin menu" onClick={()=>setDrawerOpen(false)}/>}
   <aside id="admin-sidebar" className={isMobile&&!drawerOpen?'closed':'open'} aria-hidden={isMobile&&!drawerOpen} inert={isMobile&&!drawerOpen} style={{overflow:isMobile?'hidden':'visible'}}>
@@ -160,7 +184,7 @@ function AdminShell({children}:{children:ReactNode}){
    <svg className="admin-sidebar-botanical" viewBox="0 0 140 90" aria-hidden="true"><path d="M20 88C38 62 44 38 30 18M45 88c2-28 18-48 38-63M91 88c-3-21 5-42 24-56"/><path d="M31 22c-9-7-11-16-5-23 8 3 12 10 9 18 7-9 15-10 21-4-2 9-9 13-20 12 10 4 12 12 5 19-8-3-12-10-10-18-3 9-10 12-18 7 2-8 8-12 18-11Z"/></svg>
    {location.pathname==='/admin'&&<button className="admin-logout" data-tooltip="Logout" aria-label="Logout" onClick={logout}><LogOut/> <span>Logout</span></button>}
   </aside>
-  <main><AdminTopbar isMobile={isMobile} drawerOpen={drawerOpen} toggleSidebar={toggleSidebar} onLogout={logout}/>{children}</main>
+  <main><AdminTopbar isMobile={isMobile} drawerOpen={drawerOpen} toggleSidebar={toggleSidebar} onLogout={logout} onFullLogout={fullSecurityLogout}/>{children}</main>
  </div>
 }
 const isCompletedSalesOrder=(order:AdminOrder)=>String(order.orderStatus||'').toLowerCase()!=='cancelled'&&(String(order.paymentStatus||'').toLowerCase()==='paid'||String(order.orderStatus||'').toLowerCase()==='delivered')
@@ -273,7 +297,7 @@ function SalesOverviewChart({orders,range,onRangeChange}:{orders:AdminOrder[];ra
  </section>
 }
 function BestSellingProducts({orders,products}:{orders:AdminOrder[];products:any[]}){const ranked=useMemo(()=>{const map=new Map<string,{name:string;quantity:number;revenue:number;image?:string}>();orders.filter(isCompletedSalesOrder).forEach(order=>{(order.items||[]).forEach(item=>{const key=item.productId||item.sku||item.name||'item';const quantity=Number(item.quantity||0);const revenue=Number(item.total??Number(item.unitPrice||0)*quantity);const product=products.find(entry=>entry._id===item.productId||entry.sku===item.sku);const current=map.get(key)||{name:item.name||product?.name||'Product',quantity:0,revenue:0,image:item.image||product?.images?.[0]?.url};map.set(key,{...current,quantity:current.quantity+quantity,revenue:current.revenue+revenue})})});return [...map.values()].sort((a,b)=>b.quantity-a.quantity).slice(0,5)},[orders,products]);return <section className="overview-best-card"><header><div><p>Top products</p><h2>Best Selling Products</h2></div><Link to="/admin/products">View All</Link></header>{ranked.length?<div>{ranked.map((product,index)=><article key={product.name}><span className="overview-best-rank">{index+1}</span><div className="overview-best-image">{product.image?<img src={product.image} alt={product.name}/>:<Package/>}</div><div><strong>{product.name}</strong><small>{product.quantity} sold</small></div><b>{formatINR(product.revenue)}</b></article>)}</div>:<div className="overview-best-empty"><Package/><strong>No sales yet</strong><p>Best-selling products will appear after completed sales.</p><Link to="/admin/products">View Products</Link></div>}</section>}
-function Dashboard(){const [d,setD]=useState<any>(null);const [salesOrders,setSalesOrders]=useState<AdminOrder[]>([]);const [products,setProducts]=useState<any[]>([]);const [range,setRange]=useState('7');useEffect(()=>{adminFetch('/api/admin/dashboard').then(r=>r.ok?r.json():{totalProducts:0,activeProducts:0,totalOrders:0,pendingOrders:0,totalSales:0,recentOrders:[]}).then(setD)},[]);useEffect(()=>{adminFetch('/api/admin/orders').then(r=>r.ok?r.json():[]).then(data=>setSalesOrders(Array.isArray(data)?data:[])).catch(()=>setSalesOrders([]))},[]);useEffect(()=>{adminFetch('/api/admin/products').then(r=>r.ok?r.json():[]).then(data=>setProducts(Array.isArray(data)?data:[])).catch(()=>setProducts([]))},[]);if(!d)return <div className="overview-page"><div className="admin-page-loading">Loading dashboard…</div></div>;const kpis=[{label:'Total Products',value:d.totalProducts,description:'Products currently in your catalogue',tone:'brown',icon:<Package/>},{label:'Total Orders',value:d.totalOrders,description:'Orders received across the store',tone:'gold',icon:<ShoppingBag/>},{label:'Pending Orders',value:d.pendingOrders,description:'Orders awaiting confirmation',tone:'terracotta',icon:<CircleAlert/>}];return <div className="overview-page"><section className="overview-kpi-grid" aria-label="Store overview statistics">{kpis.map(kpi=><article className="overview-kpi-card" key={kpi.label}><div className={`overview-kpi-icon ${kpi.tone}`}>{kpi.icon}</div><div className="overview-kpi-copy"><h2>{kpi.label}</h2><strong>{kpi.value}</strong><p>{kpi.description}</p></div></article>)}</section><div className="overview-analytics-grid"><SalesOverviewChart orders={salesOrders} range={range} onRangeChange={setRange}/><BestSellingProducts orders={salesOrders} products={products}/></div><section className="overview-orders-card"><header className="overview-orders-header"><div><span className="overview-orders-icon"><ShoppingBag/></span><div><h2>Recent Orders</h2><p>Latest customer orders</p></div></div><Link className="overview-view-orders" to="/admin/orders">View All Orders <span aria-hidden="true">→</span></Link></header><div className="overview-table-wrap"><table className="overview-orders-table"><thead><tr><th>Order ID</th><th>Customer Name</th><th>Order Date</th><th>Items</th><th className="amount">Order Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>{d.recentOrders?.length?d.recentOrders.map((o:any)=>{const name=o.customer?.name||'Customer';return <tr key={o.orderNumber}><td><Link to={`/admin/orders/${o.orderNumber}`}>{o.orderNumber}</Link></td><td><span className="overview-customer"><i>{name.charAt(0).toUpperCase()}</i>{name}</span></td><td>{orderDate(o.createdAt)}</td><td>{orderItemCount(o)}</td><td className="amount">{formatINR(o.total)}</td><td><span className={`overview-status ${String(o.orderStatus||'pending').toLowerCase()==='confirmed'?'confirmed':'pending'} `}><i/> {o.orderStatus||'Pending'}</span></td><td><Link className="overview-order-action" to={`/admin/orders/${o.orderNumber}`} aria-label={`View order ${o.orderNumber}`}><MoreHorizontal/></Link></td></tr>}):<tr><td colSpan={7} className="overview-empty">No recent orders.</td></tr>}</tbody></table></div></section></div>}
+function Dashboard(){const [d,setD]=useState<any>(null);const [salesOrders,setSalesOrders]=useState<AdminOrder[]>([]);const [products,setProducts]=useState<any[]>([]);const [range,setRange]=useState('7');useEffect(()=>{adminFetch('/api/admin/dashboard').then(r=>r.ok?r.json():{totalProducts:0,activeProducts:0,totalOrders:0,pendingOrders:0,totalSales:0,recentOrders:[]}).then(setD)},[]);useEffect(()=>{adminFetch('/api/admin/orders').then(r=>r.ok?r.json():[]).then(data=>setSalesOrders(Array.isArray(data)?data:[])).catch(()=>setSalesOrders([]))},[]);useEffect(()=>{adminFetch('/api/admin/products').then(r=>r.ok?r.json():[]).then(data=>setProducts(Array.isArray(data)?data:[])).catch(()=>setProducts([]))},[]);if(!d)return <div className="overview-page"><div className="admin-page-loading">Loading dashboard…</div></div>;const kpis=[{label:'Total Products',value:d.totalProducts,description:'Products currently in your catalogue',tone:'brown',icon:<Package/>},{label:'Total Orders',value:d.totalOrders,description:'Orders received across the store',tone:'gold',icon:<ShoppingBag/>},{label:'Pending Orders',value:d.pendingOrders,description:'Orders awaiting confirmation',tone:'terracotta',icon:<CircleAlert/>}];return <div className="overview-page"><section className="overview-kpi-grid" aria-label="Store overview statistics">{kpis.map(kpi=><article className="overview-kpi-card" key={kpi.label}><div className={`overview-kpi-icon ${kpi.tone}`}>{kpi.icon}</div><div className="overview-kpi-copy"><h2>{kpi.label}</h2><strong>{kpi.value}</strong><p>{kpi.description}</p></div></article>)}</section><div className="overview-analytics-grid"><SalesOverviewChart orders={salesOrders} range={range} onRangeChange={setRange}/><BestSellingProducts orders={salesOrders} products={products}/></div><section className="overview-orders-card"><header className="overview-orders-header"><div><span className="overview-orders-icon"><ShoppingBag/></span><div><h2>Recent Orders</h2><p>Latest customer orders</p></div></div><Link className="overview-view-orders" to="/admin/orders">View All Orders <span aria-hidden="true">→</span></Link></header><div className="overview-table-wrap"><table className="overview-orders-table"><thead><tr><th>Order ID</th><th>Customer Name</th><th>Order Date</th><th>Items</th><th className="amount">Order Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>{d.recentOrders?.length?d.recentOrders.map((o:any)=>{const name=o.customer?.name||'Customer';const displayNumber=getOrderDisplayNumber(o);const reference=o.orderNumber||o._id;return <tr key={o._id||reference}><td><Link to={`/admin/orders/${encodeURIComponent(reference)}`}>{displayNumber}</Link></td><td><span className="overview-customer"><i>{name.charAt(0).toUpperCase()}</i>{name}</span></td><td>{orderDate(o.createdAt)}</td><td>{orderItemCount(o)}</td><td className="amount">{formatINR(o.total)}</td><td><span className={`overview-status ${String(o.orderStatus||'pending').toLowerCase()==='confirmed'?'confirmed':'pending'} `}><i/> {o.orderStatus||'Pending'}</span></td><td><Link className="overview-order-action" to={`/admin/orders/${encodeURIComponent(reference)}`} aria-label={`View order ${displayNumber}`}><MoreHorizontal/></Link></td></tr>}):<tr><td colSpan={7} className="overview-empty">No recent orders.</td></tr>}</tbody></table></div></section></div>}
 type ProductFilterCategory={id:string;title:string}
 type ProductFilterOption={value:string;label:string;indicator?:'green'|'gray'|'amber'|'red'}
 
@@ -529,75 +553,149 @@ function Products(){
    </article>):<div className="products-empty"><div className="empty-icon"><Package/></div><h2>{items.length?'No matching products':'No products added yet'}</h2><p>{items.length?'Try changing your search or filters.':'Add your first product to publish it to the collection.'}</p>{!items.length&&<Link className="admin-primary-button" to="/admin/products/new"><Plus/> Add Product</Link>}</div>}
   </div></section>
   {deleteTarget&&<div className="admin-modal-backdrop" role="presentation"><div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title"><div className="admin-modal-icon"><Trash2/></div><h2 id="delete-title">Delete product?</h2><p><strong>{deleteTarget.name}</strong> will be permanently removed from the catalogue.</p><div><button type="button" className="admin-secondary-button" onClick={()=>setDeleteTarget(null)}>Cancel</button><button type="button" className="admin-danger-button" disabled={deleting} onClick={remove}>{deleting?'Deleting…':'Delete Product'}</button></div></div></div>}
+  <Outlet context={load}/>
  </>
 }
  type ProductCategoryOption={id:string;title:string}
- const PRODUCT_CATEGORY_OPTIONS:ProductCategoryOption[]=[{id:'',title:'No category'},...COLLECTION_CATEGORIES]
- function ProductCategoryDropdown({defaultValue,labelId,options}:{defaultValue:string;labelId:string;options:ProductCategoryOption[]}){
-  const [value,setValue]=useState(defaultValue)
+ function ProductCategorySelect({value,labelId,options,disabled,onChange}:{value:string;labelId:string;options:ProductCategoryOption[];disabled:boolean;onChange:(value:string)=>void}){
+  const listboxId=useId()
+  const selectedValueId=useId()
   const [open,setOpen]=useState(false)
-  const [activeIndex,setActiveIndex]=useState(()=>Math.max(0,options.findIndex(option=>option.id===defaultValue)))
-  const id=useId()
-  const rootRef=useRef<HTMLDivElement|null>(null)
-  const triggerRef=useRef<HTMLButtonElement|null>(null)
-  const optionRefs=useRef<Array<HTMLButtonElement|null>>([])
-  const selectedIndex=Math.max(0,options.findIndex(option=>option.id===value))
-  const selectedOption=options[selectedIndex]||PRODUCT_CATEGORY_OPTIONS[0]
+  const [renderMenu,setRenderMenu]=useState(false)
+  const [closing,setClosing]=useState(false)
+  const [search,setSearch]=useState('')
+  const [activeIndex,setActiveIndex]=useState(0)
+  const [focusSearchOnOpen,setFocusSearchOnOpen]=useState(false)
+  const [restoreTriggerFocus,setRestoreTriggerFocus]=useState(false)
+  const [position,setPosition]=useState<{top:number;left:number;width:number;maxHeight:number;above:boolean}|null>(null)
+  const rootRef=useRef<HTMLDivElement>(null)
+  const triggerRef=useRef<HTMLButtonElement>(null)
+  const menuRef=useRef<HTMLDivElement>(null)
+  const searchRef=useRef<HTMLInputElement>(null)
+  const menuOptions=[{id:'',title:'Select Category'},...options]
+  const normalizedSearch=search.trim().toLocaleLowerCase()
+  const filteredOptions=normalizedSearch?menuOptions.filter(option=>option.title.toLocaleLowerCase().includes(normalizedSearch)):menuOptions
+  const selectedIndex=Math.max(0,menuOptions.findIndex(option=>option.id===value))
+  const closeMenu=useCallback((restoreFocus:boolean)=>{
+   setOpen(false)
+   setClosing(true)
+   setRestoreTriggerFocus(restoreFocus)
+  },[])
+  const openMenu=useCallback((focusSearch:boolean)=>{
+   if(disabled)return
+   setSearch('')
+   setActiveIndex(selectedIndex)
+   setPosition(null)
+   setFocusSearchOnOpen(focusSearch)
+   setRestoreTriggerFocus(false)
+   setClosing(false)
+   setRenderMenu(true)
+   setOpen(true)
+  },[disabled,selectedIndex])
+  const focusOption=(index:number)=>{
+   if(!filteredOptions.length)return
+   const nextIndex=(index+filteredOptions.length)%filteredOptions.length
+   setActiveIndex(nextIndex)
+   menuRef.current?.querySelector<HTMLButtonElement>(`[data-category-option-index="${nextIndex}"]`)?.focus()
+  }
+  const selectOption=(option:ProductCategoryOption)=>{
+   onChange(option.id)
+   closeMenu(true)
+  }
   useEffect(()=>{
    if(!open)return
-   const closeOutside=(event:PointerEvent)=>{if(event.target instanceof Node&&!rootRef.current?.contains(event.target))setOpen(false)}
-   document.addEventListener('pointerdown',closeOutside)
-   return()=>document.removeEventListener('pointerdown',closeOutside)
-  },[open])
-  useEffect(()=>{if(open)optionRefs.current[activeIndex]?.focus()},[open,activeIndex])
-  const selectOption=(index:number)=>{
-   const option=options[index]
-   if(!option)return
-   setValue(option.id)
-   setActiveIndex(index)
-   setOpen(false)
-   triggerRef.current?.focus()
-  }
-  const openMenu=(index=selectedIndex)=>{setActiveIndex(index);setOpen(true)}
+   const handlePointerDown=(event:PointerEvent)=>{
+    if(!(event.target instanceof Node)||rootRef.current?.contains(event.target)||menuRef.current?.contains(event.target))return
+    closeMenu(false)
+   }
+   const handleFocusIn=(event:FocusEvent)=>{
+    if(!(event.target instanceof Node)||rootRef.current?.contains(event.target)||menuRef.current?.contains(event.target))return
+    closeMenu(false)
+   }
+   document.addEventListener('pointerdown',handlePointerDown)
+   document.addEventListener('focusin',handleFocusIn)
+   return()=>{document.removeEventListener('pointerdown',handlePointerDown);document.removeEventListener('focusin',handleFocusIn)}
+  },[open,closeMenu])
+  useEffect(()=>{
+   if(!closing)return
+   const timer=window.setTimeout(()=>{setRenderMenu(false);setClosing(false);setSearch('')},160)
+   return()=>window.clearTimeout(timer)
+  },[closing])
+  useLayoutEffect(()=>{
+   if(!open&&restoreTriggerFocus)triggerRef.current?.focus()
+  },[open,restoreTriggerFocus])
+  useLayoutEffect(()=>{
+   if(!open)return
+   const updatePosition=()=>{
+    const trigger=triggerRef.current
+    const menu=menuRef.current
+    if(!trigger)return
+    const rect=trigger.getBoundingClientRect()
+    const spaceBelow=window.innerHeight-rect.bottom-12
+    const spaceAbove=rect.top-12
+    const desiredHeight=Math.min(320,Math.max(120,menu?.scrollHeight||64+filteredOptions.length*38))
+    const above=spaceBelow<desiredHeight&&spaceAbove>spaceBelow
+    const available=Math.max(96,above?spaceAbove:spaceBelow)
+    const maxHeight=Math.max(96,Math.min(320,available-8))
+    const visibleHeight=Math.min(desiredHeight,maxHeight)
+    const top=above?Math.max(8,rect.top-visibleHeight-6):Math.min(rect.bottom+6,window.innerHeight-visibleHeight-8)
+    const left=Math.max(8,Math.min(rect.left,window.innerWidth-rect.width-8))
+    setPosition(current=>current&&current.top===top&&current.left===left&&current.width===rect.width&&current.maxHeight===maxHeight&&current.above===above?current:{top,left,width:rect.width,maxHeight,above})
+   }
+   updatePosition()
+   window.addEventListener('resize',updatePosition)
+   window.addEventListener('scroll',updatePosition,true)
+   return()=>{window.removeEventListener('resize',updatePosition);window.removeEventListener('scroll',updatePosition,true)}
+  },[open,filteredOptions.length])
+  useLayoutEffect(()=>{
+   if(open&&focusSearchOnOpen&&position)searchRef.current?.focus({preventScroll:true})
+  },[open,focusSearchOnOpen,position])
   const handleTriggerKeyDown=(event:React.KeyboardEvent<HTMLButtonElement>)=>{
    if(event.key==='ArrowDown'||event.key==='ArrowUp'||event.key==='Enter'||event.key===' '){
     event.preventDefault()
-    if(!open)openMenu(event.key==='ArrowUp'?options.length-1:selectedIndex)
-    else optionRefs.current[activeIndex]?.focus()
+    if(!open)openMenu(true)
+    else searchRef.current?.focus()
    }else if(event.key==='Escape'&&open){
     event.preventDefault()
-    setOpen(false)
+    event.stopPropagation()
+    closeMenu(true)
    }
   }
-  const handleMenuKeyDown=(event:React.KeyboardEvent<HTMLDivElement>)=>{
-   if(event.key==='Escape'){event.preventDefault();setOpen(false);triggerRef.current?.focus();return}
-   let nextIndex:number
-   switch(event.key){
-    case 'ArrowDown':nextIndex=(activeIndex+1)%options.length;break
-    case 'ArrowUp':nextIndex=(activeIndex-1+options.length)%options.length;break
-    case 'Home':nextIndex=0;break
-    case 'End':nextIndex=options.length-1;break
-    case 'Enter':
-    case ' ':event.preventDefault();selectOption(activeIndex);return
-    default:return
-   }
-   event.preventDefault()
-   setActiveIndex(nextIndex)
-   optionRefs.current[nextIndex]?.focus()
+  const handleSearchKeyDown=(event:React.KeyboardEvent<HTMLInputElement>)=>{
+   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMenu(true)}
+   else if(event.key==='ArrowDown'){event.preventDefault();focusOption(activeIndex)}
+   else if(event.key==='ArrowUp'){event.preventDefault();focusOption(activeIndex===0?filteredOptions.length-1:activeIndex-1)}
+   else if(event.key==='Enter'&&filteredOptions.length){event.preventDefault();selectOption(filteredOptions[Math.min(activeIndex,filteredOptions.length-1)])}
   }
+  const handleOptionKeyDown=(event:React.KeyboardEvent<HTMLButtonElement>,index:number)=>{
+   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMenu(true)}
+   else if(event.key==='ArrowDown'){event.preventDefault();focusOption(index+1)}
+   else if(event.key==='ArrowUp'){event.preventDefault();focusOption(index-1)}
+   else if(event.key==='Home'){event.preventDefault();focusOption(0)}
+   else if(event.key==='End'){event.preventDefault();focusOption(filteredOptions.length-1)}
+   else if(event.key==='Enter'||event.key===' '){event.preventDefault();selectOption(filteredOptions[index])}
+  }
+  const selectedTitle=menuOptions.find(option=>option.id===value)?.title||'Select Category'
   return <div className="product-select-field" ref={rootRef}>
-   <input type="hidden" name="category" value={value}/>
-   <button ref={triggerRef} id={`${id}-trigger`} className="product-category-trigger" type="button" aria-labelledby={labelId} aria-haspopup="listbox" aria-expanded={open} aria-controls={id} onClick={()=>open?setOpen(false):openMenu()} onKeyDown={handleTriggerKeyDown}>
-    <span>{selectedOption.title}</span><ChevronDown className={open?'open':''} aria-hidden="true"/>
+   <input type="hidden" name="category" value={value} disabled={disabled}/>
+   <button ref={triggerRef} type="button" className="product-category-trigger" aria-labelledby={`${labelId} ${selectedValueId}`} aria-haspopup="listbox" aria-expanded={open} aria-controls={listboxId} disabled={disabled} onClick={()=>open?closeMenu(false):openMenu(false)} onKeyDown={handleTriggerKeyDown}>
+    <span id={selectedValueId}>{selectedTitle}</span><ChevronDown aria-hidden="true"/>
    </button>
-   {open&&<div className="product-category-menu" id={id} role="listbox" aria-labelledby={labelId} onKeyDown={handleMenuKeyDown}>
-    {options.map((option,index)=><button key={option.id||'none'} ref={element=>{optionRefs.current[index]=element}} className={`product-category-option${option.id===value?' selected':''}`} type="button" role="option" aria-selected={option.id===value} tabIndex={activeIndex===index?0:-1} onFocus={()=>setActiveIndex(index)} onClick={()=>selectOption(index)}>{option.title}{option.id===value&&<Check aria-hidden="true"/>}</button>)}
-   </div>}
+   {renderMenu&&position&&createPortal(
+    <div ref={menuRef} className={`product-category-dropdown-menu${position.above?' is-above':''}${closing?' is-closing':''}`} style={{top:position.top,left:position.left,width:position.width,maxHeight:position.maxHeight}} data-modal-focus-portal={open?'true':undefined} aria-hidden={!open}>
+     <label className="product-category-search"><Search aria-hidden="true"/><input ref={searchRef} type="search" role="searchbox" aria-label="Search categories" aria-controls={listboxId} placeholder="Search categories..." value={search} onChange={event=>{setSearch(event.target.value);setActiveIndex(0)}} onKeyDown={handleSearchKeyDown}/></label>
+     <div id={listboxId} className="product-category-options" role="listbox" aria-labelledby={labelId}>
+      {filteredOptions.length?filteredOptions.map((option,index)=><button key={option.id||'empty-category'} id={`${listboxId}-option-${index}`} data-category-option-index={index} type="button" role="option" aria-selected={option.id===value} tabIndex={index===activeIndex?0:-1} className={`product-category-option${option.id===value?' is-selected':''}`} onFocus={()=>setActiveIndex(index)} onKeyDown={event=>handleOptionKeyDown(event,index)} onClick={()=>selectOption(option)}>{option.title}{option.id===value&&<Check aria-hidden="true"/>}</button>):<span className="product-category-empty">No categories found</span>}
+     </div>
+    </div>,
+    document.body
+   )}
   </div>
  }
 function ProductForm(){
  const {notify}=useAdminToasts()
  const {id}=useParams()
+ const refreshProducts=useOutletContext<()=>void>()
  const categoryLabelId=useId()
  const [product,setProduct]=useState<any>(null)
  const [message,setMessage]=useState('')
@@ -610,21 +708,83 @@ function ProductForm(){
  const [stockAction,setStockAction]=useState<'add'|'remove'>('add')
  const [stockTouched,setStockTouched]=useState(false)
  const [stockUpdating,setStockUpdating]=useState(false)
- const [categoryOptions,setCategoryOptions]=useState<ProductCategoryOption[]>(PRODUCT_CATEGORY_OPTIONS)
+ const [categoryOptions,setCategoryOptions]=useState<ProductCategoryOption[]>([])
+ const [selectedCategory,setSelectedCategory]=useState('')
+ const [categoryLoading,setCategoryLoading]=useState(true)
+ const [categoryError,setCategoryError]=useState('')
  const uploadInProgress=useRef(false)
  const productSubmitInProgress=useRef(false)
  const stockUpdateInProgress=useRef(false)
+ const formRef=useRef<HTMLFormElement>(null)
+ const modalRef=useRef<HTMLElement>(null)
+ const initialFormSnapshot=useRef<string|null>(null)
+ const requestCloseRef=useRef<()=>void>(()=>{})
  const navigate=useNavigate()
+ const readFormSnapshot=useCallback(()=>{
+  const fields=Array.from(formRef.current?.elements||[]).flatMap(element=>{
+   if(!(element instanceof HTMLInputElement||element instanceof HTMLSelectElement||element instanceof HTMLTextAreaElement)||!element.name||element.type==='file'||element.closest('.edit-stock-management'))return[]
+   return[[element.name,element instanceof HTMLInputElement&&element.type==='checkbox'?element.checked:element.value]]
+  })
+  return JSON.stringify({fields,images:images.map(({key,url,alt,position,isMain})=>({key,url,alt,position,isMain}))})
+ },[images])
+ const requestClose=useCallback(()=>{
+  if(saving||uploading)return
+  if(initialFormSnapshot.current!==null&&readFormSnapshot()!==initialFormSnapshot.current&&!window.confirm('Discard unsaved product changes?'))return
+  navigate('/admin/products')
+ },[navigate,readFormSnapshot,saving,uploading])
+ useLayoutEffect(()=>{requestCloseRef.current=requestClose},[requestClose])
+ useLayoutEffect(()=>{
+  if(!loading&&initialFormSnapshot.current===null)initialFormSnapshot.current=readFormSnapshot()
+ },[loading,readFormSnapshot])
+ useLayoutEffect(()=>{
+  const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null
+  const previousOverflow=document.body.style.overflow
+  document.body.style.overflow='hidden'
+  const dialog=modalRef.current
+  dialog?.focus({preventScroll:true})
+  const handleEscape=(event:KeyboardEvent)=>{
+   if(event.key==='Escape'){
+    if(document.querySelector('[data-modal-focus-portal="true"]'))return
+    event.preventDefault()
+    requestCloseRef.current()
+   }
+  }
+  const handleTab=(event:KeyboardEvent)=>{
+   if(event.key!=='Tab'||!dialog)return
+   const selector='a[href],button:not([disabled]):not([tabindex="-1"]),input:not([type="hidden"]):not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+   const portals=Array.from(document.querySelectorAll<HTMLElement>('[data-modal-focus-portal="true"]'))
+   const focusable=[...Array.from(dialog.querySelectorAll<HTMLElement>(selector)),...portals.flatMap(portal=>Array.from(portal.querySelectorAll<HTMLElement>(selector)))].filter(element=>element.getClientRects().length>0)
+   if(!focusable.length){event.preventDefault();return}
+   const first=focusable[0]
+   const last=focusable[focusable.length-1]
+   const activeElement=document.activeElement
+   const insideModal=dialog.contains(activeElement)||portals.some(portal=>portal.contains(activeElement))
+   if(event.shiftKey&&(activeElement===first||activeElement===dialog||!insideModal)){event.preventDefault();last.focus()}
+   else if(!event.shiftKey&&(activeElement===last||activeElement===dialog||!insideModal)){event.preventDefault();first.focus()}
+  }
+  dialog?.addEventListener('keydown',handleEscape)
+  document.addEventListener('keydown',handleTab,true)
+  return()=>{
+   document.body.style.overflow=previousOverflow
+   dialog?.removeEventListener('keydown',handleEscape)
+   document.removeEventListener('keydown',handleTab,true)
+   if(previousFocus?.isConnected)previousFocus.focus()
+   else requestAnimationFrame(()=>document.querySelector<HTMLElement>('.products-page-heading a')?.focus())
+  }
+ },[])
  useEffect(()=>{
   let active=true
   fetch('/api/settings').then(response=>response.ok?response.json():Promise.reject(new Error('Unable to load product categories'))).then(data=>{
    if(!active)return
-   const configured=normalizeCategoryImages(data.categoryImages)
-   setCategoryOptions([{id:'',title:'No category'},...COLLECTION_CATEGORIES.map(category=>({id:category.id,title:configured.find(item=>item.id===category.id)?.title||category.title}))])
-  }).catch(error=>console.error('Unable to load product category labels',error))
+   setCategoryOptions(normalizeCategoryImages(data.categoryImages).map(category=>({id:category.id,title:category.title||category.id})))
+  }).catch(error=>{
+   if(!active)return
+   console.error('Unable to load product categories',error)
+   setCategoryError('Unable to load categories. Refresh the page to try again.')
+  }).finally(()=>{if(active)setCategoryLoading(false)})
   return()=>{active=false}
  },[])
- useEffect(()=>{if(!id)return;adminFetch('/api/admin/products').then(r=>r.ok?r.json():[]).then((items:any[])=>{const found=items.find(item=>item._id===id);if(!found){setMessage('Product not found');return}setProduct(found);setAvailableStock(Number(found.stockQuantity)||0);const loadedImages=Array.isArray(found.images)?found.images.filter(Boolean).map((img:any)=>({...img,url:img.key?`/api/images/${img.key}`:img.url})):[];if(id&&loadedImages.length&&!loadedImages.some((image:any)=>image.isMain))loadedImages[0].isMain=true;setImages(loadedImages)}).catch(()=>setMessage('Unable to load product')).finally(()=>setLoading(false))},[id])
+ useEffect(()=>{if(!id)return;adminFetch('/api/admin/products').then(r=>r.ok?r.json():[]).then((items:any[])=>{const found=items.find(item=>item._id===id);if(!found){setMessage('Product not found');return}setProduct(found);setSelectedCategory(typeof found.category==='string'?found.category:'');setAvailableStock(Number(found.stockQuantity)||0);const loadedImages=Array.isArray(found.images)?found.images.filter(Boolean).map((img:any)=>({...img,url:img.key?`/api/images/${img.key}`:img.url})):[];if(id&&loadedImages.length&&!loadedImages.some((image:any)=>image.isMain))loadedImages[0].isMain=true;setImages(loadedImages)}).catch(()=>setMessage('Unable to load product')).finally(()=>setLoading(false))},[id])
  const submit=async(e:FormEvent)=>{
   e.preventDefault()
   if(productSubmitInProgress.current)return
@@ -633,13 +793,14 @@ function ProductForm(){
   productSubmitInProgress.current=true
   setSaving(true)
   const f=new FormData(e.currentTarget as HTMLFormElement)
-  const productFields={name:f.get('name'),slug:f.get('slug'),sku:f.get('sku'),description:f.get('description'),price:Number(f.get('price')),originalPrice:Number(f.get('originalPrice')||0)||undefined,weightGrams:Math.round(Number(f.get('weightKg'))*1000),color:f.get('color'),category:f.get('category')||undefined,fabricDetails:f.get('fabricDetails'),careInstructions:f.get('careInstructions'),isFeatured:f.get('featured')==='on',isActive:f.get('active')==='on',images}
+  const productFields={name:f.get('name'),slug:f.get('slug'),sku:f.get('sku'),description:f.get('description'),price:Number(f.get('price')),originalPrice:Number(f.get('originalPrice')||0)||undefined,weightGrams:Number(f.get('weightGrams')),color:f.get('color'),category:f.get('category')||undefined,fabricDetails:f.get('fabricDetails'),careInstructions:f.get('careInstructions'),isFeatured:Boolean(product?.isFeatured),isActive:f.get('active')==='on',images}
   const body=id?productFields:{...productFields,stockQuantity:Number(f.get('stock'))}
-  try{const r=await adminFetch(id?`/api/admin/products/${id}`:'/api/admin/products',{method:id?'PUT':'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const result=await r.json().catch(()=>({}));if(!r.ok)throw new Error(result.error||'Unable to save product');notify('success',id?'Product changes saved.':'Product created.',id?'Product updated':'Product created');navigate('/admin/products')}
+  try{const r=await adminFetch(id?`/api/admin/products/${id}`:'/api/admin/products',{method:id?'PUT':'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const result=await r.json().catch(()=>({}));if(!r.ok)throw new Error(result.error||'Unable to save product');notify('success',id?'Product changes saved.':'Product created.',id?'Product updated':'Product created');refreshProducts();navigate('/admin/products')}
   catch(error){notify('error',error instanceof Error?error.message:'Unable to save product.')}
   finally{productSubmitInProgress.current=false;setSaving(false)}
  }
  const parsedAdjustment=Number(stockAdjustment)
+ const availableCategoryOptions=selectedCategory&&!categoryOptions.some(option=>option.id===selectedCategory)?[...categoryOptions,{id:selectedCategory,title:selectedCategory}]:categoryOptions
  const validAdjustment=/^[1-9]\d*$/.test(stockAdjustment.trim())&&Number.isSafeInteger(parsedAdjustment)
  const projectedStock=stockAction==='add'?availableStock+parsedAdjustment:availableStock-parsedAdjustment
  const stockValidationMessage=stockAdjustment.trim()===''?(stockTouched?'Enter a positive whole number.':''):!validAdjustment?'Enter a positive whole number.':stockAction==='remove'&&parsedAdjustment>availableStock?'Cannot remove more than the available stock.':''
@@ -700,14 +861,14 @@ function ProductForm(){
    return remaining.map((image,imageIndex)=>({...image,position:imageIndex,isMain:remaining.some(item=>item.isMain)?image.isMain:imageIndex===0}))
   })
  }
- if(loading)return <><div className="admin-page-loading">Loading product…</div></>
- if(id&&message&&!product)return <><div className="admin-error"><span>{message}</span><Link to="/admin/products">Back to products</Link></div></>
- return <div className={`product-form-page${id?' edit-product-page':' add-product-page'}`}>
-  <div className={`admin-page-heading product-form-heading${id?'':' add-product-heading'}`}>
-   {id?<div className="product-form-title"><span className="product-edit-heading-icon"><Pencil aria-hidden="true"/></span><div><h1>Edit Product</h1><p>Update product information and inventory.</p></div></div>:<div><h1>Add Product</h1><p>Create a new boutique catalogue entry.</p></div>}
-   <Link className="admin-secondary-button" to="/admin/products"><ArrowLeft aria-hidden="true"/>Back to Products</Link>
-  </div>
-  <form className={`admin-form${id?'':' add-product-form'}`} onSubmit={submit}>
+ return <div className="product-form-modal-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)requestClose()}}>
+  <section ref={modalRef} className={`product-form-modal product-form-page${id?' edit-product-page':' add-product-page'}`} role="dialog" aria-modal="true" aria-labelledby="product-form-modal-title" tabIndex={-1}>
+   <header className="product-form-modal-header">
+    <div className="product-form-title"><span className="product-edit-heading-icon">{id?<Pencil aria-hidden="true"/>:<Package aria-hidden="true"/>}</span><div><h1 id="product-form-modal-title">{id?'Edit Product':'Add Product'}</h1><p>{id?'Update product information and inventory.':'Create a new boutique catalogue entry.'}</p></div></div>
+    <button className="product-form-modal-close" type="button" aria-label="Close product form" disabled={saving||uploading} onClick={requestClose}><X aria-hidden="true"/></button>
+   </header>
+   {loading?<div className="product-form-modal-message" role="status">Loading product…</div>:id&&message&&!product?<div className="product-form-modal-message"><div className="admin-error" role="alert">{message}</div></div>:<form ref={formRef} className={`admin-form product-modal-form${id?'':' add-product-form'}`} onSubmit={submit}>
+    <div className="product-form-modal-body">
    {message&&<div className="admin-error form-error"><span>{message}</span></div>}
    <div className="product-form-grid">
     <div className="product-form-main-column">
@@ -717,8 +878,8 @@ function ProductForm(){
        <label className="full">Product Name<input name="name" defaultValue={product?.name||''} required placeholder="Enter product name"/></label>
        <label>SKU<input name="sku" defaultValue={product?.sku||''} required placeholder="NC-0001"/></label>
        <label>Slug<input name="slug" defaultValue={product?.slug||''} required placeholder="product-slug"/></label>
-       <label>Shipping Weight per Unit (kg)<input name="weightKg" type="number" min="0.001" step="0.001" defaultValue={product?.weightGrams?Number(product.weightGrams)/1000:''} required placeholder="e.g. 0.650"/></label>
-       <div className="product-category-field"><span className="product-category-label" id={categoryLabelId}>Collection Category</span><ProductCategoryDropdown defaultValue={product?.category||''} labelId={categoryLabelId} options={categoryOptions}/></div>
+       <label>Saree Weight (grams)<span className="saree-weight-input-wrap"><input name="weightGrams" type="number" min="1" step="1" defaultValue={product?.weightGrams??''} required placeholder="Enter saree weight in grams"/><span className="saree-weight-input-suffix" aria-hidden="true">g</span></span></label>
+       <div className="product-category-field"><span className="product-category-label" id={categoryLabelId}>Collection Category</span><ProductCategorySelect value={selectedCategory} labelId={categoryLabelId} options={availableCategoryOptions} disabled={categoryLoading||Boolean(categoryError)} onChange={setSelectedCategory}/>{categoryError&&<span className="product-category-error" role="alert">{categoryError}</span>}</div>
        <label>Colour<input name="color" defaultValue={product?.color||''} placeholder="Select colour"/></label>
        <label>Fabric Details<input name="fabricDetails" defaultValue={product?.fabricDetails||''} placeholder="Enter fabric details"/></label>
        <label>Care Instructions<input name="careInstructions" defaultValue={product?.careInstructions||''} placeholder="Enter care instructions"/></label>
@@ -766,18 +927,19 @@ function ProductForm(){
       <h2><span className="product-section-icon"><Eye aria-hidden="true"/></span>Product Visibility</h2>
       <div className="product-visibility-options">
        <label className="product-visibility-toggle"><input type="checkbox" role="switch" name="active" defaultChecked={product?Boolean(product.isActive):true}/><span className="product-visibility-copy"><strong>Published</strong><small>Visible on the storefront</small></span><span className="product-toggle-switch" aria-hidden="true"/></label>
-       <label className="product-visibility-toggle"><input type="checkbox" role="switch" name="featured" defaultChecked={Boolean(product?.isFeatured)}/><span className="product-visibility-copy"><strong>Featured</strong><small>Show on the homepage</small></span><span className="product-toggle-switch" aria-hidden="true"/></label>
       </div>
      </section>
     </aside>
    </div>
-   <div className="admin-form-actions"><Link className="admin-secondary-button" to="/admin/products">Cancel</Link><button className="admin-primary-button" type="submit" disabled={saving||uploading}>{saving?(id?'Updating…':'Saving…'):<><Check aria-hidden="true"/>{id?'Update Product':'Create Product'}</>}</button></div>
-  </form>
+    </div>
+    <footer className="product-form-modal-footer"><button className="admin-secondary-button" type="button" disabled={saving||uploading} onClick={requestClose}>Cancel</button><button className="admin-primary-button" type="submit" disabled={saving||uploading}>{saving?(id?'Updating…':'Saving…'):<><Check aria-hidden="true"/>{id?'Update Product':'Save Product'}</>}</button></footer>
+   </form>}
+  </section>
  </div>
 }
 type AdminOrder={
- _id:string;orderNumber:string;createdAt?:string;updatedAt?:string
- customer?:{name?:string;phone?:string;email?:string;address?:string;landmark?:string;city?:string;state?:string;pin?:string;billingAddress?:string}
+ _id:string;orderNumber:string;displayOrderNumber?:string;createdAt?:string;updatedAt?:string
+ customer?:{name?:string;phone?:string;email?:string;address?:string;landmark?:string;city?:string;district?:string;state?:string;pin?:string;billingAddress?:string}
  items?:Array<{productId?:string;name?:string;sku?:string;image?:string;quantity?:number;unitPrice?:number;originalUnitPrice?:number;total?:number}>
  subtotal?:number;discount?:number;discountAmount?:number;shippingFee?:number;total?:number
  paymentMethod?:string;paymentStatus?:string;orderStatus?:string
@@ -790,20 +952,139 @@ const orderDate=(value?:string)=>{if(!value)return 'Date not available';const da
 const orderItemCount=(order:AdminOrder)=>Array.isArray(order.items)?order.items.reduce((sum,item)=>sum+Number(item.quantity||0),0):0
 const orderStatusClass=(status?:string)=>`status-${(status||'pending').toLowerCase().replace(/[^a-z]+/g,'-')}`
 const normalizeOrderFilterValue=(value:unknown)=>String(value??'').trim().toLowerCase()
-const orderFilterDateBoundary=(value:string,endOfDay=false)=>{
- const [year,month,day]=value.split('-').map(Number)
- if(!year||!month||!day)return NaN
- return new Date(year,month-1,day,endOfDay?23:0,endOfDay?59:0,endOfDay?59:0,endOfDay?999:0).getTime()
-}
 const escapeInvoiceText=(value:unknown)=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]||char))
-const invoiceMarkup=(order:AdminOrder)=>{
+const amountInWords=(amount:number)=>{
+ const smallNumbers=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen']
+ const tens=['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety']
+ const numberWords=(value:number):string=>{
+  if(value<20)return smallNumbers[value]
+  if(value<100)return `${tens[Math.floor(value/10)]}${value%10?` ${smallNumbers[value%10]}`:''}`
+  for(const [unit,name] of [[100000000000,'kharab'],[1000000000,'arab'],[10000000,'crore'],[100000,'lakh'],[1000,'thousand'],[100,'hundred']] as const){
+   if(value>=unit)return `${numberWords(Math.floor(value/unit))} ${name}${value%unit?` ${numberWords(value%unit)}`:''}`
+  }
+  return 'zero'
+ }
+ const paiseTotal=Math.round(Math.abs(amount)*100)
+ const rupees=Math.floor(paiseTotal/100)
+ const paise=paiseTotal%100
+ const sign=amount<0?'minus ':''
+ return `${sign}${numberWords(rupees)} ${rupees===1?'Rupee':'Rupees'}${paise?` and ${numberWords(paise)} ${paise===1?'Paisa':'Paise'}`:''} Only`
+}
+type InvoiceStoreSettings={storeName?:string;address?:string;supportPhone?:string;whatsappNumber?:string;contactEmail?:string}
+const invoiceMarkup=(order:AdminOrder,settings:InvoiceStoreSettings)=>{
  const customer=order.customer||{}
  const items=Array.isArray(order.items)?order.items:[]
- const lines=items.map(item=>`<tr><td>${escapeInvoiceText(item.name)}</td><td>${escapeInvoiceText(item.sku)}</td><td>${Number(item.quantity||0)}</td><td>${formatINR(Number(item.unitPrice||0))}</td><td>${formatINR(Number(item.total??Number(item.unitPrice||0)*Number(item.quantity||0)))}</td></tr>`).join('')
- const address=[customer.address,customer.landmark,customer.city,customer.state,customer.pin].filter(Boolean).join(', ')
+ const lines=items.map((item,index)=>`<tr><td class="serial">${index+1}</td><td>${escapeInvoiceText(item.name||'Product')}</td><td>${escapeInvoiceText(item.sku||'—')}</td><td class="number">${Number(item.quantity||0)}</td><td class="number">${formatShippingINR(Number(item.unitPrice||0))}</td><td class="number">${formatShippingINR(Number(item.total??Number(item.unitPrice||0)*Number(item.quantity||0)))}</td></tr>`).join('')
+ const address=[customer.address,customer.landmark,customer.city,customer.district,customer.state,customer.pin].filter(value=>typeof value==='string'&&value.trim()).join(', ')
+ const billToAddress=customer.billingAddress?.trim()||address
  const shipping=order.shippingSnapshot
- const shippingDetails=[order.deliveryPartner,shipping?.pinCode?`PIN ${shipping.pinCode}`:'',shipping?.totalSarees?`${shipping.totalSarees} ${shipping.totalSarees===1?'saree':'sarees'}`:'',shipping?.totalWeightGrams?`${(shipping.totalWeightGrams/1000).toLocaleString('en-IN')} kg shipment`:'',shipping?.billedWeightKg?`${shipping.billedWeightKg} kg billed`:'',shipping?.ratePerKgPaise!==undefined?`${formatShippingINR(shipping.ratePerKgPaise/100)}/kg`:shipping?.ratePerSareePaise!==undefined?`${formatShippingINR(shipping.ratePerSareePaise/100)} per saree`:''].filter(Boolean).map(escapeInvoiceText).join(' · ')
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Invoice ${escapeInvoiceText(order.orderNumber)}</title><style>body{font:14px Arial,sans-serif;color:#29231f;margin:36px}header{display:flex;justify-content:space-between;border-bottom:2px solid #302722;padding-bottom:18px}h1{font:600 28px Georgia,serif;margin:0}h2{font-size:16px;margin:26px 0 8px}p{line-height:1.55}table{width:100%;border-collapse:collapse;margin-top:22px}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #e8dfd3}th{background:#f8f6f2}.totals{width:280px;margin:18px 0 0 auto}.totals p{display:flex;justify-content:space-between}.grand{border-top:1px solid #d5c8b7;padding-top:12px;font-weight:bold}@media print{body{margin:18mm}}</style></head><body><header><div><h1>NILA COLLECTIONZ</h1><p>Order invoice</p></div><div><strong>${escapeInvoiceText(order.orderNumber)}</strong><p>${escapeInvoiceText(orderDate(order.createdAt))}</p></div></header><h2>Bill to</h2><p><strong>${escapeInvoiceText(customer.name||'Customer')}</strong><br>${escapeInvoiceText(customer.phone||'')}<br>${escapeInvoiceText(customer.email||'')}<br>${escapeInvoiceText(address)}</p><p>Delivery: ${shippingDetails||escapeInvoiceText(order.deliveryPartner||'Not recorded')}</p><table><thead><tr><th>Product</th><th>SKU</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>${lines}</tbody></table><div class="totals"><p><span>Subtotal</span><strong>${formatINR(Number(order.subtotal||0))}</strong></p><p><span>Shipping</span><strong>${formatShippingINR(Number(order.shippingFee||0))}</strong></p><p class="grand"><span>Total</span><strong>${formatShippingINR(Number(order.total||0))}</strong></p></div><p>Payment: ${escapeInvoiceText(order.paymentMethod||'Not recorded')} · ${escapeInvoiceText(order.paymentStatus||'Not recorded')}</p></body></html>`
+ const shippingDetails=[shipping?.pinCode?`PIN ${shipping.pinCode}`:'',shipping?.totalSarees?`${shipping.totalSarees} ${shipping.totalSarees===1?'saree':'sarees'}`:'',shipping?.totalWeightGrams?`${(shipping.totalWeightGrams/1000).toLocaleString('en-IN')} kg shipment`:'',shipping?.billedWeightKg?`${shipping.billedWeightKg} kg billed`:'',shipping?.ratePerKgPaise!==undefined?`${formatShippingINR(shipping.ratePerKgPaise/100)}/kg`:shipping?.ratePerSareePaise!==undefined?`${formatShippingINR(shipping.ratePerSareePaise/100)} per saree`:''].filter(Boolean).map(escapeInvoiceText).join(' · ')
+ const displayNumber=escapeInvoiceText(getOrderDisplayNumber(order))
+ const businessName=escapeInvoiceText(settings.storeName?.trim()||'NILA COLLECTIONZ')
+ const businessAddress=escapeInvoiceText(settings.address?.trim())
+ const businessPhone=escapeInvoiceText(settings.supportPhone?.trim())
+ const businessWhatsapp=escapeInvoiceText(settings.whatsappNumber?.trim())
+ const businessEmail=escapeInvoiceText(settings.contactEmail?.trim())
+ const senderContact=[businessPhone?`Phone: ${businessPhone}`:'',businessWhatsapp?`WhatsApp: ${businessWhatsapp}`:'',businessEmail?`Email: ${businessEmail}`:''].filter(Boolean).join('<br>')
+ const emptyItems=items.length?'':`<tr><td colspan="6" class="empty-items">No product items recorded.</td></tr>`
+ return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice ${displayNumber}</title>
+<style>
+@page{size:A4 portrait;margin:12mm}
+*{box-sizing:border-box;font-family:"Times New Roman",Times,serif}
+html,body{margin:0;min-height:100%;background:#fff;color:#111;font-size:11pt;line-height:1.25}
+body{padding:10mm 12px}
+.print-tip{margin:0 auto 8px;max-width:186mm;color:#51473f;font-size:10pt}
+.invoice{width:100%;max-width:186mm;margin:0 auto}
+.invoice-header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8mm;border-bottom:1px solid #776556;padding-bottom:5mm}
+.brand-name{margin:0;font-size:21pt;letter-spacing:.04em;text-transform:uppercase}
+.brand-website{margin:2mm 0 0;font-size:10pt}
+.invoice-heading{text-align:right}
+.invoice-heading h1{margin:0 0 2mm;font-size:23pt;letter-spacing:.03em}
+.invoice-heading p{margin:1mm 0}
+.section-label{margin:0 0 2mm;font-size:11pt;font-weight:bold;letter-spacing:.04em}
+.address-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7mm;margin:6mm 0}
+.address-block,.details-block{min-width:0;border:1px solid #9a8878;padding:3.5mm}
+.address-block p,.details-block p{margin:1mm 0;overflow-wrap:anywhere}
+.address-block .address-lines{white-space:pre-line}
+.detail-emphasis{font-weight:bold}
+.product-table,.totals-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.product-table{margin-top:5mm}
+.product-table th,.product-table td,.totals-table th,.totals-table td{border:1px solid #75695f;padding:2.5mm 2mm;vertical-align:top;overflow-wrap:anywhere}
+.product-table th{background:#eee5dd;text-align:left;font-weight:bold}
+.product-table td.number,.product-table th.number{text-align:right;white-space:nowrap}
+.product-table td.serial,.product-table th.serial{text-align:center}
+.product-table .col-serial{width:8%}.product-table .col-description{width:31%}.product-table .col-sku{width:17%}.product-table .col-quantity{width:10%}.product-table .col-unit{width:17%}.product-table .col-amount{width:17%}
+.empty-items{text-align:center}
+.bottom-section{display:grid;grid-template-columns:minmax(0,1fr) 68mm;align-items:start;gap:7mm;margin-top:6mm}
+.details-block{break-inside:avoid;page-break-inside:avoid}
+.detail-row{display:grid;grid-template-columns:32mm minmax(0,1fr);gap:2mm;margin:1.5mm 0}
+.detail-row dt{font-weight:bold}.detail-row dd{margin:0;overflow-wrap:anywhere}
+.totals-table{break-inside:avoid;page-break-inside:avoid}
+.totals-table th{text-align:left;background:#f5f0eb;font-weight:normal}
+.totals-table td{text-align:right}
+.totals-table .grand-total th,.totals-table .grand-total td{font-weight:bold;border-top:1.5px solid #111}
+.amount-words{margin:4mm 0 0;border:1px solid #9a8878;padding:3mm}
+.amount-words strong{display:block;margin-bottom:1mm}
+.invoice-footer{margin-top:8mm;border-top:1px solid #9a8878;padding-top:3mm;text-align:center}
+.invoice-footer p{margin:1mm 0}
+.print-tip a,.brand-website a,.invoice-footer a{color:inherit;text-decoration:none}
+@media screen and (max-width:640px){body{padding:12px}.invoice-header{gap:4mm}.brand-name{font-size:17pt}.invoice-heading h1{font-size:19pt}.address-grid,.bottom-section{grid-template-columns:1fr}.bottom-section{gap:4mm}.detail-row{grid-template-columns:28mm minmax(0,1fr)}.product-table th,.product-table td{padding:1.5mm 1mm;font-size:9pt}}
+@media print{
+ html,body{width:100%;min-height:0;background:#fff}
+ body{padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .print-tip{display:none}
+ .invoice{width:100%;max-width:none;margin:0}
+ .product-table thead{display:table-header-group}
+ .product-table tr{break-inside:avoid;page-break-inside:avoid}
+ .address-grid,.bottom-section,.invoice-footer{break-inside:avoid;page-break-inside:avoid}
+ .product-table th{background:#eee5dd!important;color:#111!important}
+}
+</style>
+</head>
+<body>
+<p class="print-tip">For a clean printout, turn off browser headers and footers in print settings.</p>
+<main class="invoice">
+ <header class="invoice-header">
+  <div><p class="brand-name">${businessName}</p><p class="brand-website"><a href="https://www.nilacollectionz.in">www.nilacollectionz.in</a></p></div>
+  <div class="invoice-heading"><h1>INVOICE</h1><p><strong>Invoice No.:</strong> ${displayNumber}</p><p><strong>Order Date:</strong> ${escapeInvoiceText(orderDate(order.createdAt))}</p></div>
+ </header>
+ <section class="address-grid" aria-label="Business and customer addresses">
+  <div class="address-block"><h2 class="section-label">FROM</h2><p class="detail-emphasis">${businessName}</p>${businessAddress?`<p class="address-lines">${businessAddress}</p>`:''}${senderContact?`<p>${senderContact}</p>`:''}</div>
+  <div class="address-block"><h2 class="section-label">BILL TO</h2><p class="detail-emphasis">${escapeInvoiceText(customer.name||'Customer')}</p>${customer.phone?`<p>Mobile: ${escapeInvoiceText(customer.phone)}</p>`:''}${customer.email?`<p>Email: ${escapeInvoiceText(customer.email)}</p>`:''}${billToAddress?`<p class="address-lines">${escapeInvoiceText(billToAddress)}</p>`:''}</div>
+ </section>
+ <table class="product-table" aria-label="Invoice products">
+  <colgroup><col class="col-serial"><col class="col-description"><col class="col-sku"><col class="col-quantity"><col class="col-unit"><col class="col-amount"></colgroup>
+  <thead><tr><th class="serial">S.No.</th><th>Product Description</th><th>SKU</th><th class="number">Quantity</th><th class="number">Unit Price</th><th class="number">Amount</th></tr></thead>
+  <tbody>${lines}${emptyItems}</tbody>
+ </table>
+ <section class="bottom-section">
+  <div class="details-block">
+   <h2 class="section-label">ORDER DETAILS</h2>
+   <dl class="detail-row"><dt>Courier</dt><dd>${escapeInvoiceText(order.courierName||order.deliveryPartner||'Not recorded')}</dd></dl>
+   ${shippingDetails?`<dl class="detail-row"><dt>Shipment</dt><dd>${shippingDetails}</dd></dl>`:''}
+   ${order.trackingNumber?`<dl class="detail-row"><dt>Tracking No.</dt><dd>${escapeInvoiceText(order.trackingNumber)}</dd></dl>`:''}
+   <dl class="detail-row"><dt>Payment Method</dt><dd>${escapeInvoiceText(order.paymentMethod||'Not recorded')}</dd></dl>
+   <dl class="detail-row"><dt>Payment Status</dt><dd>${escapeInvoiceText(order.paymentStatus||'Not recorded')}</dd></dl>
+   ${order.adminNotes?.trim()?`<dl class="detail-row"><dt>Notes</dt><dd>${escapeInvoiceText(order.adminNotes)}</dd></dl>`:''}
+  </div>
+  <div>
+   <table class="totals-table" aria-label="Invoice totals"><tbody>
+    <tr><th>Subtotal</th><td>${formatShippingINR(Number(order.subtotal||0))}</td></tr>
+    <tr><th>Shipping Charges</th><td>${formatShippingINR(Number(order.shippingFee||0))}</td></tr>
+    <tr class="grand-total"><th>Grand Total</th><td>${formatShippingINR(Number(order.total||0))}</td></tr>
+   </tbody></table>
+   <p class="amount-words"><strong>Amount in Words</strong>${escapeInvoiceText(amountInWords(Number(order.total||0)))}</p>
+  </div>
+ </section>
+ <footer class="invoice-footer"><p>Thank you for shopping with Nila Collectionz.</p><p><a href="https://www.nilacollectionz.in">www.nilacollectionz.in</a></p></footer>
+</main>
+</body>
+</html>`
 }
 function Orders(){
  const {notify}=useAdminToasts()
@@ -833,18 +1114,16 @@ function Orders(){
  useEffect(()=>{let active=true;void fetchOrders().then(data=>{if(active)setOrders(data)}).catch(reason=>{if(active)setError(reason instanceof Error?reason.message:'Unable to load orders')}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[fetchOrders])
  const filteredOrders=useMemo(()=>{
   const term=normalizeOrderFilterValue(search)
-  const fromBoundary=fromDate?orderFilterDateBoundary(fromDate):null
-  const toBoundary=toDate?orderFilterDateBoundary(toDate,true):null
   return orders.filter(order=>{
    const customer=order.customer||{}
    const itemSearch=Array.isArray(order.items)?order.items.map(item=>`${item.name||''} ${item.sku||''}`).join(' '):''
-   const searchableText=normalizeOrderFilterValue(`${order.orderNumber||order._id||''} ${customer.name||''} ${customer.phone||''} ${customer.email||''} ${itemSearch}`)
+   const searchableText=normalizeOrderFilterValue(`${getOrderDisplayNumber(order)} ${order.orderNumber||order._id||''} ${customer.name||''} ${customer.phone||''} ${customer.email||''} ${itemSearch}`)
    const matchesSearch=!term||searchableText.includes(term)
    const matchesStatus=statusFilter==='all'||normalizeOrderFilterValue(order.orderStatus||'Pending')===statusFilter
    const matchesPayment=paymentFilter==='all'||normalizeOrderFilterValue(order.paymentStatus||'Not recorded')===paymentFilter
-   const date=order.createdAt?new Date(order.createdAt).getTime():NaN
-   const matchesFrom=fromBoundary===null||Number.isFinite(date)&&Number.isFinite(fromBoundary)&&date>=fromBoundary
-   const matchesTo=toBoundary===null||Number.isFinite(date)&&Number.isFinite(toBoundary)&&date<=toBoundary
+    const dateKey=getDateKeyInIst(order.createdAt||'')
+    const matchesFrom=!fromDate||Boolean(dateKey)&&dateKey>=fromDate
+    const matchesTo=!toDate||Boolean(dateKey)&&dateKey<=toDate
    return matchesSearch&&matchesStatus&&matchesPayment&&matchesFrom&&matchesTo
   }).sort((a,b)=>{
   if(sort==='oldest')return new Date(a.createdAt||0).getTime()-new Date(b.createdAt||0).getTime()
@@ -897,38 +1176,40 @@ function Orders(){
    if(!response.ok)throw new Error(data.error||'Unable to update order status')
    const updated=(data.order||data) as AdminOrder
    setOrders(current=>current.map(item=>item._id===order._id?{...item,...updated}:item))
-   notify('success',`${orderKey} status updated to ${newStatus}.`,'Order updated')
+   notify('success',`${getOrderDisplayNumber(order)} status updated to ${newStatus}.`,'Order updated')
    setStatusTarget(null)
   }catch(reason){notify('error',reason instanceof Error?reason.message:'Unable to update order status.')}
   finally{setUpdatingOrder('')}
  }
- const exportOrders=()=>{
-  const columns=['Order ID','Customer Name','Phone','Email','Order Date','Total Items','Subtotal','Shipping','Order Amount','Payment Method','Payment Status','Order Status']
-  const csvValue=(value:unknown)=>`"${sanitizeCsvValue(value)}"`
-  const rows=orders.map(order=>[order.orderNumber||order._id,order.customer?.name,order.customer?.phone,order.customer?.email,orderDate(order.createdAt),orderItemCount(order),order.subtotal,order.shippingFee,order.total,order.paymentMethod,order.paymentStatus,order.orderStatus].map(csvValue))
-  const blob=new Blob(['\uFEFF',columns.map(csvValue).join(','),'\r\n',rows.map(row=>row.join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
-  downloadBlob(blob,'nila-collectionz-orders.csv')
-  notify('success','Orders exported.')
- }
- const invoiceAction=(order:AdminOrder,mode:'print'|'download')=>{
-  const html=invoiceMarkup(order)
-  if(mode==='download'){downloadBlob(new Blob([html],{type:'text/html;charset=utf-8'}),`${order.orderNumber||order._id}-invoice.html`);return}
-  const invoiceWindow=window.open('','_blank','width=900,height=700')
-  if(!invoiceWindow){notify('warning','Allow pop-ups to print this invoice.');return}
-  invoiceWindow.document.open();invoiceWindow.document.write(html);invoiceWindow.document.close();window.setTimeout(()=>{invoiceWindow.focus();invoiceWindow.print()},250)
+ const invoiceAction=async(order:AdminOrder,mode:'print'|'download')=>{
+  const invoiceWindow=mode==='print'?window.open('','_blank','width=900,height=700'):null
+  if(mode==='print'&&!invoiceWindow){notify('warning','Allow pop-ups to print this invoice.');return}
+  if(invoiceWindow){invoiceWindow.document.open();invoiceWindow.document.write('<!doctype html><html><head><title>Preparing invoice</title></head><body>Preparing invoice…</body></html>');invoiceWindow.document.close()}
+  try{
+   const response=await fetch('/api/settings',{cache:'no-store'})
+   const settings=await response.json().catch(()=>null) as (InvoiceStoreSettings&{error?:string})|null
+   if(!response.ok||!settings)throw new Error(settings?.error||'Unable to load business details for the invoice.')
+   const html=invoiceMarkup(order,settings)
+   if(mode==='download'){downloadBlob(new Blob([html],{type:'text/html;charset=utf-8'}),`${getOrderDisplayNumber(order)}-invoice.html`);return}
+   if(!invoiceWindow||invoiceWindow.closed)return
+   invoiceWindow.document.open();invoiceWindow.document.write(html);invoiceWindow.document.close()
+   window.setTimeout(()=>{if(!invoiceWindow.closed){invoiceWindow.focus();invoiceWindow.print()}},250)
+  }catch(error){
+   invoiceWindow?.close()
+   notify('error',error instanceof Error?error.message:'Unable to prepare the invoice.')
+  }
  }
  const contactCustomer=(order:AdminOrder)=>{
   const digits=(order.customer?.phone||'').replace(/\D/g,'')
   if(!digits)return
   const phone=digits.length===10?`91${digits}`:digits
-  const text=encodeURIComponent(`Hello ${order.customer?.name||''}, I’m contacting you about order ${order.orderNumber||order._id}.`)
+  const text=encodeURIComponent(`Hello ${order.customer?.name||''}, I’m contacting you about order ${getOrderDisplayNumber(order)}.`)
   window.open(`https://wa.me/${phone}?text=${text}`,'_blank','noopener,noreferrer')
  }
  const cancelOrder=(order:AdminOrder)=>{
-  const orderKey=order.orderNumber||order._id
-  if(window.confirm(`Cancel order ${orderKey}? This will update its order status.`))void updateStatus(order,'Cancelled')
+  if(window.confirm(`Cancel order ${getOrderDisplayNumber(order)}? This will update its order status.`))void updateStatus(order,'Cancelled')
  }
- const renderActions=(order:AdminOrder)=>{const orderKey=order.orderNumber||order._id;const isOpen=actionMenu?.order._id===order._id;return <div className="orders-action-menu"><button type="button" className="orders-action-trigger" aria-label={`Actions for order ${orderKey}`} aria-expanded={isOpen} onClick={event=>{if(isOpen){setActionMenu(null);return}const rect=event.currentTarget.getBoundingClientRect();actionAnchorRef.current=event.currentTarget;setActionMenuPosition(null);setActionMenu({order,anchor:{top:rect.top,bottom:rect.bottom,right:rect.right}})}}><MoreHorizontal/></button></div>}
+ const renderActions=(order:AdminOrder)=>{const displayNumber=getOrderDisplayNumber(order);const isOpen=actionMenu?.order._id===order._id;return <div className="orders-action-menu"><button type="button" className="orders-action-trigger" aria-label={`Actions for order ${displayNumber}`} aria-expanded={isOpen} onClick={event=>{if(isOpen){setActionMenu(null);return}const rect=event.currentTarget.getBoundingClientRect();actionAnchorRef.current=event.currentTarget;setActionMenuPosition(null);setActionMenu({order,anchor:{top:rect.top,bottom:rect.bottom,right:rect.right}})}}><MoreHorizontal/></button></div>}
  const resetPage=(setter:(value:string)=>void,value:string)=>{setter(value);setPage(1)}
  const stats:Array<{label:string;value:string|number;icon:ReactNode;tone:string}>=[
   {label:'Total Orders',value:orders.length,icon:<ShoppingBag/>,tone:'brown'},
@@ -939,7 +1220,6 @@ function Orders(){
  ]
  const hasFilters=Boolean(search||statusFilter!=='all'||paymentFilter!=='all'||fromDate||toDate||sort!=='newest')
  return <>
-  <div className="admin-page-heading orders-page-heading"><div className="orders-header-actions"><span className="orders-total-count"><ShoppingBag/> {orders.length} total orders</span><button type="button" className="admin-primary-button" onClick={exportOrders} disabled={loading||!orders.length}><Download/> Export Orders</button></div></div>
   {error&&<div className="admin-error"><span>{error}</span><button type="button" onClick={load}>Try again</button></div>}
   <nav className="orders-module-tabs" role="tablist" aria-label="Orders management sections">
    <button type="button" role="tab" aria-selected={activeOrdersTab==='orders'} className={activeOrdersTab==='orders'?'active':''} onClick={()=>{setActionMenu(null);setActiveOrdersTab('orders')}}>All Orders</button>
@@ -951,21 +1231,21 @@ function Orders(){
    <div className="orders-panel-heading"><div className="orders-panel-heading-icon"><ShoppingBag/></div><div><h2>All Orders</h2><p>{loading?'Loading orders…':`Showing ${filteredOrders.length?((currentPage-1)*pageSize)+1:0}–${Math.min(currentPage*pageSize,filteredOrders.length)} of ${filteredOrders.length} filtered orders`}</p></div></div>
    <div className="orders-filters">
     <div className="orders-control orders-search orders-search-field"><Search aria-hidden="true"/><input id="orders-search" aria-label="Search orders" value={search} onChange={event=>{setSearch(event.target.value);setPage(1)}} placeholder="Search orders..."/></div>
-    <div className={`orders-control orders-date-control orders-date-field${fromDate?' has-value':''}`}><CalendarDays aria-hidden="true"/>{!fromDate&&<span className="orders-date-placeholder">From Date</span>}<input id="orders-from-date" aria-label="From Date" type="date" max={toDate||undefined} value={fromDate} onChange={event=>resetPage(setFromDate,event.target.value)}/></div>
-    <div className={`orders-control orders-date-control orders-date-field${toDate?' has-value':''}`}><CalendarDays aria-hidden="true"/>{!toDate&&<span className="orders-date-placeholder">To Date</span>}<input id="orders-to-date" aria-label="To Date" type="date" min={fromDate||undefined} value={toDate} onChange={event=>resetPage(setToDate,event.target.value)}/></div>
-    <div className="orders-control orders-select-control orders-select-field"><PackageCheck aria-hidden="true"/><select id="orders-status-filter" aria-label="Order Status" value={statusFilter} onChange={event=>resetPage(setStatusFilter,event.target.value)}><option value="all">All statuses</option>{ORDER_STATUSES.map(value=><option key={value} value={value.toLowerCase()}>{value}</option>)}</select><ChevronDown className="orders-select-chevron" aria-hidden="true"/></div>
-    <div className="orders-control orders-select-control orders-select-field orders-payment-field"><CircleDollarSign aria-hidden="true"/><select id="orders-payment-filter" aria-label="Payment Status" value={paymentFilter} onChange={event=>resetPage(setPaymentFilter,event.target.value)}><option value="all">All payment statuses</option>{Array.from(new Set(orders.map(order=>order.paymentStatus).filter((value):value is string=>Boolean(value)))).sort().map(value=><option key={value} value={value.toLowerCase()}>{value}</option>)}</select><ChevronDown className="orders-select-chevron" aria-hidden="true"/></div>
-    <div className="orders-control orders-select-control orders-select-field orders-sort-field"><ArrowUpDown className="orders-sort-icon" aria-hidden="true"/><select id="orders-sort-filter" aria-label="Sort By" value={sort} onChange={event=>resetPage(setSort,event.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="amount-high">Amount: high to low</option><option value="amount-low">Amount: low to high</option></select><ChevronDown className="orders-select-chevron" aria-hidden="true"/></div>
+    <AdminFilterDatePicker className="orders-control orders-date-control orders-date-field" value={fromDate} label="From Date" maxDate={toDate||undefined} onChange={value=>resetPage(setFromDate,value)}/>
+    <AdminFilterDatePicker className="orders-control orders-date-control orders-date-field" value={toDate} label="To Date" minDate={fromDate||undefined} onChange={value=>resetPage(setToDate,value)}/>
+    <AdminFilterDropdown className="orders-control orders-select-control orders-select-field" ariaLabel="Order Status" value={statusFilter} options={[{value:'all',label:'All statuses'},...ORDER_STATUSES.map(value=>({value:value.toLowerCase(),label:value}))]} onChange={value=>resetPage(setStatusFilter,value)} icon={<PackageCheck aria-hidden="true"/>}/>
+    <AdminFilterDropdown className="orders-control orders-select-control orders-select-field orders-payment-field" ariaLabel="Payment Status" value={paymentFilter} options={[{value:'all',label:'All payment statuses'},...Array.from(new Set(orders.map(order=>order.paymentStatus).filter((value):value is string=>Boolean(value)))).sort().map(value=>({value:value.toLowerCase(),label:value}))]} onChange={value=>resetPage(setPaymentFilter,value)} icon={<CircleDollarSign aria-hidden="true"/>}/>
+    <AdminFilterDropdown className="orders-control orders-select-control orders-select-field orders-sort-field" ariaLabel="Sort By" value={sort} options={[{value:'newest',label:'Newest first'},{value:'oldest',label:'Oldest first'},{value:'amount-high',label:'Amount: high to low'},{value:'amount-low',label:'Amount: low to high'}]} onChange={value=>resetPage(setSort,value)} icon={<ArrowUpDown className="orders-sort-icon" aria-hidden="true"/>}/>
     <button type="button" className="orders-reset-filters" onClick={clearFilters} disabled={!hasFilters}><FilterX aria-hidden="true"/> Reset Filters</button>
    </div>
    {loading?<div className="orders-table-skeleton" aria-label="Loading orders"><span/><span/><span/><span/></div>:filteredOrders.length===0?<div className="orders-empty"><ShoppingBag/><h3>{orders.length?'No orders match these filters':'No orders yet'}</h3><p>{orders.length?'Try changing or clearing the filters. Orders will appear here when customers place them.':'Orders will appear here when customers place them.'}</p>{orders.length>0&&<button type="button" className="admin-secondary-button" onClick={clearFilters}>Clear filters</button>}</div>:<>
-    <div className="orders-table-scroll"><table className="orders-table"><thead><tr><th>Order ID</th><th>Customer</th><th>Order Date</th><th>Items</th><th className="orders-amount-heading">Order Amount</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead><tbody>{pageOrders.map(order=>{const name=order.customer?.name||'Customer';const initial=name.trim().charAt(0).toUpperCase();return <tr key={order._id||order.orderNumber}><td><Link className="orders-order-id" to={`/admin/orders/${encodeURIComponent(order.orderNumber||order._id)}`}>{order.orderNumber||order._id}</Link></td><td><div className="orders-customer-cell"><span className="orders-customer-avatar">{initial}</span><div className="orders-customer-info"><strong className="orders-customer-name">{name}</strong><small>{order.customer?.phone||order.customer?.email||'Contact not recorded'}</small></div></div></td><td><span className="orders-date"><CalendarDays/> {orderDate(order.createdAt)}</span></td><td>{orderItemCount(order)}</td><td><strong>{formatINR(Number(order.total||0))}</strong></td><td><span className={`orders-payment-badge ${orderStatusClass(order.paymentStatus)}`}>{order.paymentStatus||'Not recorded'}</span></td><td><span className={`orders-status-badge ${orderStatusClass(order.orderStatus)}`}>{order.orderStatus||'Pending'}</span></td><td>{renderActions(order)}</td></tr>})}</tbody></table></div>
-    <div className="orders-mobile-list">{pageOrders.map(order=><article className="orders-mobile-card" key={order._id||order.orderNumber}><div className="orders-mobile-card-top"><div><Link className="orders-order-id" to={`/admin/orders/${encodeURIComponent(order.orderNumber||order._id)}`}>{order.orderNumber||order._id}</Link><small>{orderDate(order.createdAt)}</small></div>{renderActions(order)}</div><strong className="orders-mobile-customer">{order.customer?.name||'Customer'}</strong><small>{order.customer?.phone||order.customer?.email||'Contact not recorded'}</small><div className="orders-mobile-meta"><span>{orderItemCount(order)} items</span><strong>{formatINR(Number(order.total||0))}</strong></div><div className="orders-mobile-badges"><span className={`orders-payment-badge ${orderStatusClass(order.paymentStatus)}`}>{order.paymentStatus||'Not recorded'}</span><span className={`orders-status-badge ${orderStatusClass(order.orderStatus)}`}>{order.orderStatus||'Pending'}</span></div></article>)}</div>
+    <div className="orders-table-scroll"><table className="orders-table"><thead><tr><th>Order ID</th><th>Customer</th><th>Order Date</th><th>Items</th><th className="orders-amount-heading">Order Amount</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead><tbody>{pageOrders.map(order=>{const name=order.customer?.name||'Customer';const initial=name.trim().charAt(0).toUpperCase();const displayNumber=getOrderDisplayNumber(order);const reference=order.orderNumber||order._id;return <tr key={order._id||reference}><td><Link className="orders-order-id" to={`/admin/orders/${encodeURIComponent(reference)}`}>{displayNumber}</Link></td><td><div className="orders-customer-cell"><span className="orders-customer-avatar">{initial}</span><div className="orders-customer-info"><strong className="orders-customer-name">{name}</strong><small>{order.customer?.phone||order.customer?.email||'Contact not recorded'}</small></div></div></td><td><span className="orders-date"><CalendarDays/> {orderDate(order.createdAt)}</span></td><td>{orderItemCount(order)}</td><td><strong>{formatINR(Number(order.total||0))}</strong></td><td><span className={`orders-payment-badge ${orderStatusClass(order.paymentStatus)}`}>{order.paymentStatus||'Not recorded'}</span></td><td><span className={`orders-status-badge ${orderStatusClass(order.orderStatus)}`}>{order.orderStatus||'Pending'}</span></td><td>{renderActions(order)}</td></tr>})}</tbody></table></div>
+    <div className="orders-mobile-list">{pageOrders.map(order=>{const displayNumber=getOrderDisplayNumber(order);const reference=order.orderNumber||order._id;return <article className="orders-mobile-card" key={order._id||reference}><div className="orders-mobile-card-top"><div><Link className="orders-order-id" to={`/admin/orders/${encodeURIComponent(reference)}`}>{displayNumber}</Link><small>{orderDate(order.createdAt)}</small></div>{renderActions(order)}</div><strong className="orders-mobile-customer">{order.customer?.name||'Customer'}</strong><small>{order.customer?.phone||order.customer?.email||'Contact not recorded'}</small><div className="orders-mobile-meta"><span>{orderItemCount(order)} items</span><strong>{formatINR(Number(order.total||0))}</strong></div><div className="orders-mobile-badges"><span className={`orders-payment-badge ${orderStatusClass(order.paymentStatus)}`}>{order.paymentStatus||'Not recorded'}</span><span className={`orders-status-badge ${orderStatusClass(order.orderStatus)}`}>{order.orderStatus||'Pending'}</span></div></article>})}</div>
     <div className="orders-pagination"><span>Showing {filteredOrders.length?((currentPage-1)*pageSize)+1:0}–{Math.min(currentPage*pageSize,filteredOrders.length)} of {filteredOrders.length} orders</span><div><button type="button" aria-label="Previous page" disabled={currentPage<=1} onClick={()=>setPage(value=>Math.max(1,value-1))}><ChevronLeft/></button><button type="button" className="orders-current-page" aria-current="page">{currentPage}</button><button type="button" aria-label="Next page" disabled={currentPage>=pageCount} onClick={()=>setPage(value=>Math.min(pageCount,value+1))}><ChevronRight/></button></div></div>
    </>}
   </section>
   {actionMenu&&createPortal(<div ref={actionMenuRef} className="orders-action-popover" style={{position:'fixed',top:actionMenuPosition?.top??0,left:actionMenuPosition?.left??0,right:'auto',zIndex:1000,visibility:actionMenuPosition?'visible':'hidden'}}><Link to={`/admin/orders/${encodeURIComponent(actionMenu.order.orderNumber||actionMenu.order._id)}`} onClick={()=>setActionMenu(null)}><Eye/>View Order Details</Link><button type="button" onClick={()=>{setStatusTarget(actionMenu.order);setNextStatus(actionMenu.order.orderStatus||'Pending');setActionMenu(null)}}><RefreshCw/>Update Order Status</button><button type="button" onClick={()=>{invoiceAction(actionMenu.order,'print');setActionMenu(null)}}><Printer/>Print Invoice</button><button type="button" onClick={()=>{invoiceAction(actionMenu.order,'download');setActionMenu(null)}}><Download/>Download Invoice</button><button type="button" disabled={!actionMenu.order.customer?.phone} onClick={()=>{contactCustomer(actionMenu.order);setActionMenu(null)}}><Phone/>Contact Customer</button><button type="button" className="cancel-action" disabled={actionMenu.order.orderStatus==='Cancelled'} onClick={()=>{cancelOrder(actionMenu.order);setActionMenu(null)}}><X/>Cancel Order</button></div>,document.body)}
-  {statusTarget&&<div className="admin-modal-backdrop orders-status-backdrop" role="presentation"><form className="admin-modal orders-status-modal" role="dialog" aria-modal="true" aria-labelledby="orders-status-title" onSubmit={event=>{event.preventDefault();void updateStatus(statusTarget,nextStatus)}}><div className="admin-modal-icon"><RefreshCw/></div><h2 id="orders-status-title">Update order status</h2><p>Choose a new status for <strong>{statusTarget.orderNumber||statusTarget._id}</strong>.</p><label>Order status<select value={nextStatus} onChange={event=>setNextStatus(event.target.value)}>{ORDER_STATUSES.map(value=><option key={value}>{value}</option>)}</select></label><div><button type="button" className="admin-secondary-button" onClick={()=>setStatusTarget(null)}>Cancel</button><button type="submit" className="admin-primary-button" disabled={Boolean(updatingOrder)}>{updatingOrder?'Saving…':'Save status'}</button></div></form></div>}
+  {statusTarget&&<div className="admin-modal-backdrop orders-status-backdrop" role="presentation"><form className="admin-modal orders-status-modal" role="dialog" aria-modal="true" aria-labelledby="orders-status-title" onSubmit={event=>{event.preventDefault();void updateStatus(statusTarget,nextStatus)}}><div className="admin-modal-icon"><RefreshCw/></div><h2 id="orders-status-title">Update order status</h2><p>Choose a new status for <strong>{getOrderDisplayNumber(statusTarget)}</strong>.</p><label>Order status<select value={nextStatus} onChange={event=>setNextStatus(event.target.value)}>{ORDER_STATUSES.map(value=><option key={value}>{value}</option>)}</select></label><div><button type="button" className="admin-secondary-button" onClick={()=>setStatusTarget(null)}>Cancel</button><button type="submit" className="admin-primary-button" disabled={Boolean(updatingOrder)}>{updatingOrder?'Saving…':'Save status'}</button></div></form></div>}
   </div>
   <div className="orders-tab-panel" hidden={activeOrdersTab!=='shipping-labels'}><ShippingLabelsManager active={activeOrdersTab==='shipping-labels'}/></div>
  </>
@@ -989,7 +1269,7 @@ function OrderDetail(){
  const retry=()=>{setLoading(true);setError('');void fetchOrder().then(data=>{applyOrder(data);setLoadedId(id||'')}).catch(reason=>{setOrder(null);setLoadedId(id||'');setError(reason instanceof Error?reason.message:'Unable to load order')}).finally(()=>setLoading(false))}
  useEffect(()=>{let active=true;if(id)void fetchOrder().then(data=>{if(active){applyOrder(data);setLoadedId(id)}}).catch(reason=>{if(active){setOrder(null);setLoadedId(id);setError(reason instanceof Error?reason.message:'Unable to load order')}}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[fetchOrder,id])
  const save=async(event:FormEvent)=>{event.preventDefault();if(saving||!id)return;setSaving(true);setError('');try{const response=await adminFetch(`/api/admin/orders/${encodeURIComponent(id)}`,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({orderStatus:status,trackingNumber,courierName,adminNotes})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Unable to save order changes');const saved=(data.order||data) as AdminOrder;setOrder(current=>current?{...current,...saved,orderStatus:saved.orderStatus||status,trackingNumber:saved.trackingNumber??trackingNumber,courierName:saved.courierName??courierName,adminNotes:saved.adminNotes??adminNotes}:current);setStatus(saved.orderStatus||status);setTrackingNumber(saved.trackingNumber??trackingNumber);setCourierName(saved.courierName??courierName);setAdminNotes(saved.adminNotes??adminNotes);notify('success','Order updates saved.','Order updated')}catch(reason){notify('error',reason instanceof Error?reason.message:'Unable to save order changes.')}finally{setSaving(false)}}
- const copyOrderId=async()=>{try{await navigator.clipboard.writeText(order?.orderNumber||order?._id||'');setCopiedId(true);window.setTimeout(()=>setCopiedId(false),1400);notify('success','Order ID copied to clipboard.')}catch{notify('error','Unable to copy the order ID. Please copy it manually.')}}
+ const copyOrderId=async()=>{try{await navigator.clipboard.writeText(order?getOrderDisplayNumber(order):'');setCopiedId(true);window.setTimeout(()=>setCopiedId(false),1400);notify('success','Order ID copied to clipboard.')}catch{notify('error','Unable to copy the order ID. Please copy it manually.')}}
  const issueRecoveryAccess=async()=>{
   if(!order||!window.confirm('Confirm that customer ownership was verified before issuing guest order access?'))return
   setSaving(true);setError('');setRecoveryLink('')
@@ -1022,7 +1302,7 @@ function OrderDetail(){
  return <div className="admin-order-page">
   {error&&<div className="admin-error" role="alert"><span>{error}</span></div>}
   <section className="admin-order-summary" aria-label="Order summary">
-   <div className="admin-order-summary-group admin-order-summary-id"><span className="admin-order-icon"><ShoppingBag aria-hidden="true"/></span><div><span className="admin-order-summary-label">Order ID</span><div className="admin-order-id-line"><strong>{order.orderNumber||order._id}</strong><button type="button" aria-label={copiedId?'Order ID copied':'Copy order ID'} title={copiedId?'Copied':'Copy order ID'} onClick={()=>void copyOrderId()}>{copiedId?<CheckCircle2 aria-hidden="true"/>:<Copy aria-hidden="true"/>}</button></div></div></div>
+   <div className="admin-order-summary-group admin-order-summary-id"><span className="admin-order-icon"><ShoppingBag aria-hidden="true"/></span><div><span className="admin-order-summary-label">Order ID</span><div className="admin-order-id-line"><strong>{getOrderDisplayNumber(order)}</strong><button type="button" aria-label={copiedId?'Order ID copied':'Copy order ID'} title={copiedId?'Copied':'Copy order ID'} onClick={()=>void copyOrderId()}>{copiedId?<CheckCircle2 aria-hidden="true"/>:<Copy aria-hidden="true"/>}</button></div></div></div>
    <div className="admin-order-summary-group admin-order-summary-date"><CalendarDays aria-hidden="true"/><div><span className="admin-order-summary-label">Order Date</span><strong>{orderDate(order.createdAt)}</strong></div></div>
    <div className="admin-order-summary-group admin-order-summary-status"><div><span className="admin-order-summary-label">Order Status</span><span className={`admin-order-status ${orderStatusClass(order.orderStatus)}`}>{order.orderStatus||'Pending'}</span></div></div>
    <Link className="admin-order-back-button" to="/admin/orders"><ArrowLeft aria-hidden="true"/> Back to Orders</Link>
@@ -1392,7 +1672,7 @@ type AdminCustomer={
 }
 type CustomerListResponse={customers:AdminCustomer[];page:number;pageSize?:number;pages:number;total:number;summary:{totalCustomers:number;newCustomers:number;returningCustomers:number;customersWithCompletedOrders:number};migration?:{reviewRequired?:number}}
 type CustomerMigrationIssue={_id:string;orderId?:string;reason:string;phone?:string;customerId?:string;createdAt?:string}
-type CustomerOrder={_id:string;orderNumber?:string;createdAt?:string;total?:number;orderStatus?:string;paymentStatus?:string;items?:Array<{name?:string;quantity?:number}>}
+type CustomerOrder={_id:string;orderNumber?:string;displayOrderNumber?:string;createdAt?:string;total?:number;orderStatus?:string;paymentStatus?:string;items?:Array<{name?:string;quantity?:number}>}
 const adminDate=(value?:string)=>value&&Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(new Date(value)):'—'
 function AdminCustomerActions({customer,open,onOpenChange}:{customer:AdminCustomer;open:boolean;onOpenChange:(id:string|null)=>void}){
  const rootRef=useRef<HTMLDivElement|null>(null)
@@ -1701,7 +1981,7 @@ function AdminCustomerDetails(){
     <form id="edit-contact" className="admin-report-table-card admin-customer-edit-form" onSubmit={event=>void saveContact(event)}><div className="admin-report-table-heading"><div><h2>Contact Information</h2><p>Update future contact details without rewriting order snapshots.</p></div><UserRound aria-hidden="true"/></div><label>Customer name<input required minLength={2} maxLength={160} value={contact.name} onChange={event=>setContact(current=>({...current,name:event.target.value}))}/></label><label>Mobile number<input required type="tel" autoComplete="tel" value={contact.mobileNumber} onChange={event=>setContact(current=>({...current,mobileNumber:event.target.value}))}/></label><label>Email address<input type="email" autoComplete="email" value={contact.email} onChange={event=>setContact(current=>({...current,email:event.target.value}))}/></label><button type="submit" className="admin-primary-button" disabled={saving}>{saving?<><RefreshCw className="spinning" aria-hidden="true"/>Saving…</>:<><Save aria-hidden="true"/>Save contact details</>}</button></form>
     <section className="admin-report-table-card admin-customer-addresses"><div className="admin-report-table-heading"><div><h2>Saved Addresses</h2><p>Address information from the customer profile.</p></div><MapPin aria-hidden="true"/></div>{customer.addresses?.length?<ul>{customer.addresses.map((address,index)=><li key={index}>{Object.values(address).filter(value=>typeof value==='string'&&value.trim()).join(', ')}</li>)}</ul>:<p className="admin-customer-no-address">No saved profile addresses.</p>}<p className="admin-customer-note">Addresses recorded on past orders remain unchanged in their order snapshots.</p></section>
    </div>
-   <div className="admin-report-table-card admin-customer-order-history"><div className="admin-report-table-heading"><div><h2>Order History</h2><p>{orders.length} linked order{orders.length===1?'':'s'}</p></div><ShoppingBag aria-hidden="true"/></div><div className="admin-report-table-scroll"><table className="admin-report-table"><thead><tr><th>Order</th><th>Date</th><th>Items</th><th>Status</th><th>Payment</th><th>Total</th><th/></tr></thead><tbody>{orders.map(order=><tr key={order._id}><td><Link className="admin-customer-order-link" to={`/admin/orders/${encodeURIComponent(order.orderNumber||order._id)}`}>{order.orderNumber||order._id}</Link></td><td>{adminDate(order.createdAt)}</td><td>{(order.items||[]).map(item=>`${item.name||'Item'} × ${Number(item.quantity||0)}`).join(', ')||'—'}</td><td><span className="admin-report-status">{order.orderStatus||'—'}</span></td><td>{order.paymentStatus||'—'}</td><td>{formatINR(Number(order.total||0))}</td><td><Link to={`/admin/orders/${encodeURIComponent(order.orderNumber||order._id)}`} aria-label="Open order"><ChevronRight aria-hidden="true"/></Link></td></tr>)}{!orders.length&&<tr><td className="admin-report-empty" colSpan={7}>No linked order records found.</td></tr>}</tbody></table></div></div>
+   <div className="admin-report-table-card admin-customer-order-history"><div className="admin-report-table-heading"><div><h2>Order History</h2><p>{orders.length} linked order{orders.length===1?'':'s'}</p></div><ShoppingBag aria-hidden="true"/></div><div className="admin-report-table-scroll"><table className="admin-report-table"><thead><tr><th>Order</th><th>Date</th><th>Items</th><th>Status</th><th>Payment</th><th>Total</th><th/></tr></thead><tbody>{orders.map(order=><tr key={order._id}><td><Link className="admin-customer-order-link" to={`/admin/orders/${encodeURIComponent(order.orderNumber||order._id)}`}>{getOrderDisplayNumber(order)}</Link></td><td>{adminDate(order.createdAt)}</td><td>{(order.items||[]).map(item=>`${item.name||'Item'} × ${Number(item.quantity||0)}`).join(', ')||'—'}</td><td><span className="admin-report-status">{order.orderStatus||'—'}</span></td><td>{order.paymentStatus||'—'}</td><td>{formatINR(Number(order.total||0))}</td><td><Link to={`/admin/orders/${encodeURIComponent(order.orderNumber||order._id)}`} aria-label="Open order"><ChevronRight aria-hidden="true"/></Link></td></tr>)}{!orders.length&&<tr><td className="admin-report-empty" colSpan={7}>No linked order records found.</td></tr>}</tbody></table></div></div>
   </>}
  </section>
 }
@@ -1978,14 +2258,16 @@ function AdminReports(){
 function AdminRoutes(){
  const location=useLocation()
  const {status,retry}=useAdminAuth()
- if(location.pathname.endsWith('/login')){
-  if(status==='authenticated')return <Navigate to="/admin" replace/>
-  return <Login/>
- }
+ const isLogin=location.pathname==='/admin/login'
+ const searchParams=new URLSearchParams(location.search)
+ const requestedLoginReturnTo=searchParams.get('returnTo')
  if(status==='checking')return <main className="admin-login"><p>Checking administrator access…</p></main>
  if(status==='error')return <main className="admin-login"><div><p>Unable to verify administrator access.</p><button className="button" type="button" onClick={retry}>Try again</button></div></main>
- if(status!=='authenticated')return <Navigate to="/admin/login" replace/>
- return <AdminShell><Routes><Route path="" element={<Dashboard/>}/><Route path="products" element={<Products/>}/><Route path="products/new" element={<ProductForm/>}/><Route path="products/:id/edit" element={<ProductForm/>}/><Route path="orders" element={<Orders/>}/><Route path="orders/:id" element={<OrderDetail/>}/><Route path="customers" element={<AdminCustomers/>}/><Route path="customers/:id" element={<AdminCustomerDetails key={location.pathname}/>}/><Route path="reports" element={<AdminReports/>}/><Route path="settings" element={<AdminSettings/>}/><Route path="*" element={<Navigate to="/admin" replace/>}/></Routes></AdminShell>
+ if(status==='forbidden')return <main className="admin-login"><div><p>Cloudflare Access could not verify this administrator request.</p><button className="button" type="button" onClick={retry}>Try again</button></div></main>
+ if(status==='unauthenticated'&&!isLogin)return <Navigate to="/admin/login" state={{returnTo:`${location.pathname}${location.search}${location.hash}`}} replace/>
+ if(status==='unauthenticated'&&isLogin)return <Login/>
+ if(isLogin)return <Navigate to={safeAdminDestination(requestedLoginReturnTo)} replace/>
+ return <AdminShell><Routes><Route path="" element={<Dashboard/>}/><Route path="products" element={<Products/>}><Route path="new" element={<ProductForm/>}/><Route path=":id/edit" element={<ProductForm/>}/></Route><Route path="orders" element={<Orders/>}/><Route path="orders/:id" element={<OrderDetail/>}/><Route path="customers" element={<AdminCustomers/>}/><Route path="customers/:id" element={<AdminCustomerDetails key={location.pathname}/>}/><Route path="reports" element={<AdminReports/>}/><Route path="settings" element={<AdminSettings/>}/><Route path="*" element={<Navigate to="/admin" replace/>}/></Routes></AdminShell>
 }
 
 export default function Admin(){return <AdminToastProvider><AdminAuthProvider><AdminRoutes/></AdminAuthProvider></AdminToastProvider>}

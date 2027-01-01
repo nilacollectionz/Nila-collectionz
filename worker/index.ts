@@ -4,27 +4,33 @@ import { DurableObject } from 'cloudflare:workers'
 import { calculateTotalWeightGrams, calculateWeightShippingCharge, isIndianState, isNonNegativeInteger, isPinCode, isPositiveInteger, isShippingPartner, isShippingPartnerAvailableInState, type IndianState, type ShippingPartner } from './shipping.js'
 import { DEFAULT_POLICY_SUPPORT, POLICY_DEFINITIONS, POLICY_IDS, POLICY_EFFECTIVE_DATE, POLICY_VERSION, type PolicySupportSettings } from '../src/policy-content.js'
 import { normalizeIndianMobile } from '../src/indian-mobile.js'
+import { assignSequentialDisplayNumbers, formatSequentialOrderNumber } from '../src/order-numbers.js'
+import { ADMIN_SESSION_AUDIENCE, ADMIN_SESSION_ISSUER, ADMIN_SESSION_LIFETIME_SECONDS, configuredAdminSessionSecret, createAdminSessionJwt, isCanonicalAdminOrigin, requireCloudflareAccess, verifyAdminSessionJwt, type AdminSessionClaims } from './admin-auth.js'
+import { SEO_ORIGIN, renderMerchantFeed, renderSeoDocument, renderSitemap, renderSitemapIndex, type SeoProduct, type SitemapEntry } from './seo.js'
+import { createPublicSeoPage, getSeoProductCategory, productSitemapEntries, sitemapCategoryPaths, sitemapLastModified } from './seo-pages.js'
 
 export interface Env {
   ASSETS: Fetcher
   PRODUCT_IMAGES: R2Bucket
   AppDatabase: DurableObjectNamespace
-  JWT_SECRET: string
+  JWT_SECRET?: string
+  CF_ACCESS_AUD?: string
+  CF_ACCESS_TEAM_DOMAIN?: string
+  ADMIN_ALLOWED_EMAILS?: string
+  CF_ACCESS_LOCAL_DEV_BYPASS?: string
   ADMIN_USERNAME?: string
   ADMIN_PASSWORD?: string
   RAZORPAY_KEY_ID: string
   RAZORPAY_KEY_SECRET: string
   RAZORPAY_WEBHOOK_SECRET?: string
   R2_PUBLIC_URL: string
-  ADMIN_COOKIE_SECRET?: string
-  ADMIN_SETUP_TOKEN?: string
   RESEND_API_KEY?: string
   NOTIFICATION_FROM_EMAIL?: string
 }
 
 type Bindings = Env
 type AdminUserRecord={_id:string;email?:string;username?:string;role?:string;passwordHash?:string;sessionVersion?:number;isActive?:boolean}
-type AdminSessionRecord={_id:string;adminUserId:string;sessionVersion:number;expiresAt:number}
+type AdminSessionRecord={_id:string;adminUserId?:string;sessionVersion?:number;expiresAt:number}
 const app = new Hono<{ Bindings: Bindings; Variables:{adminUser:AdminUserRecord;adminSession:AdminSessionRecord} }>()
 
 const normalizeEmail=(value:unknown)=>String(value??'').trim().toLowerCase()
@@ -46,6 +52,18 @@ export class AppDatabase extends DurableObject<Env> {
 
   private saveDocument(collection:string,document:any) {
     this.ctx.storage.sql.exec('INSERT OR REPLACE INTO documents (collection, id, data) VALUES (?, ?, ?)',collection,String(document._id),JSON.stringify(document))
+  }
+
+  private migrateOrderDisplayNumbers() {
+    this.ctx.storage.transactionSync(()=>{
+      const migrationId='order-display-numbers-v1'
+      const completed=this.ctx.storage.sql.exec('SELECT migration_id FROM migration_state WHERE migration_id = ?',migrationId).toArray()
+      if(completed.length)return
+      const orders=assignSequentialDisplayNumbers(this.loadDocuments('orders'))
+      orders.forEach((order:any)=>this.saveDocument('orders',order))
+      this.ctx.storage.sql.exec('INSERT OR REPLACE INTO order_number_counters (name, next_value) VALUES (?, ?)','customer-facing',orders.length+1)
+      this.ctx.storage.sql.exec('INSERT INTO migration_state (migration_id, completed_at, details) VALUES (?, ?, ?)',migrationId,new Date().toISOString(),JSON.stringify({assigned:orders.length}))
+    })
   }
 
   private recordInventoryMovement(movement:any) {
@@ -177,8 +195,10 @@ export class AppDatabase extends DurableObject<Env> {
     this.ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS inventory_movements_product_id_idx ON inventory_movements(product_id)')
     this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS security_rate_limits (key TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, attempts INTEGER NOT NULL)')
     this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS migration_state (migration_id TEXT PRIMARY KEY, completed_at TEXT NOT NULL, details TEXT NOT NULL)')
+    this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS order_number_counters (name TEXT PRIMARY KEY, next_value INTEGER NOT NULL CHECK (next_value > 0))')
     this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS shipping_label_print_events (event_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, batch_id TEXT NOT NULL, printed_at TEXT NOT NULL, printed_by TEXT NOT NULL, action TEXT NOT NULL CHECK(action IN (\'print\', \'reprint\', \'manual_confirmation\')), data TEXT NOT NULL, UNIQUE(batch_id, order_id))')
     this.ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS shipping_label_print_events_order_idx ON shipping_label_print_events(order_id, printed_at DESC)')
+    this.migrateOrderDisplayNumbers()
     const payload = await request.json() as { operation:string; args:any[] }
     const [collectionName, query={}, options={}] = payload.args
 
@@ -504,6 +524,10 @@ export class AppDatabase extends DurableObject<Env> {
           }
           const customerResult=this.upsertCustomerFromOrder(order)
           if(!customerResult.success)return{success:false,reason:'invalid-customer',restocked}
+          const sequenceRows=this.ctx.storage.sql.exec('SELECT next_value FROM order_number_counters WHERE name = ?','customer-facing').toArray()
+          const sequence=Number(sequenceRows[0]?.next_value)
+          if(!Number.isSafeInteger(sequence)||sequence<1||!Number.isSafeInteger(sequence+1))throw new Error('Customer-facing order number counter is invalid.')
+          this.ctx.storage.sql.exec('UPDATE order_number_counters SET next_value = ? WHERE name = ?',sequence+1,'customer-facing')
           const nowIso=new Date(now).toISOString()
           for(const [productId,quantity] of quantities){
             const product=products.find((entry:any)=>entry._id===productId)
@@ -512,7 +536,7 @@ export class AppDatabase extends DurableObject<Env> {
             this.saveDocument('products',product)
             this.recordInventoryMovement({productId:product._id,productName:product.name,sku:product.sku,movementType:'Order Reservation',quantityChanged:-quantity,previousStock:Number(product.stockQuantity)+quantity,updatedStock:Number(product.stockQuantity),referenceOrderId:order.orderNumber,reason:'Stock reserved for order payment',createdAt:nowIso})
           }
-          const savedOrder={...order,_id:order._id||crypto.randomUUID(),customerId:customerResult.customer._id,stockReserved:true,stockReservationExpiresAt:expiresAt}
+          const savedOrder={...order,_id:order._id||crypto.randomUUID(),displayOrderNumber:formatSequentialOrderNumber(sequence),customerId:customerResult.customer._id,stockReserved:true,stockReservationExpiresAt:expiresAt}
           this.saveDocument('orders',savedOrder)
           this.refreshCustomerMetrics(String(customerResult.customer._id))
           return{success:true,order:savedOrder,restocked}
@@ -760,6 +784,185 @@ app.onError((err, c) => {
   return error(c,'Internal server error',500)
 })
 
+app.use('*',requireCloudflareAccess)
+
+const publicSeoProduct=(product:any):SeoProduct=>({
+ _id:String(product._id||''),
+ name:String(product.name||''),
+ slug:String(product.slug||''),
+ isActive:product.isActive===true,
+ ...(product.sku?{sku:String(product.sku)}:{}),
+ ...(product.description?{description:String(product.description)}:{}),
+ price:Number(product.price),
+ stockQuantity:Number(product.stockQuantity||0),
+ ...(Number.isFinite(Number(product.originalPrice))?{originalPrice:Number(product.originalPrice)}:{}),
+ ...(product.category?{category:String(product.category)}:{}),
+ ...(product.color?{color:String(product.color)}:{}),
+ ...(product.fabricDetails?{fabricDetails:String(product.fabricDetails)}:{}),
+ ...(product.condition?{condition:String(product.condition)}:{}),
+ ...(product.createdAt?{createdAt:String(product.createdAt)}:{}),
+ ...(product.updatedAt?{updatedAt:String(product.updatedAt)}:{}),
+ images:Array.isArray(product.images)?product.images.map((image:any)=>({
+  ...(typeof image?.url==='string'?{url:image.url}:{}),
+  ...(typeof image?.key==='string'?{key:image.key}:{}),
+  ...(typeof image?.alt==='string'?{alt:image.alt}:{}),
+  ...(image?.isMain===true?{isMain:true}:{}),
+  ...(Number.isFinite(Number(image?.position))?{position:Number(image.position)}:{}),
+ })):[],
+})
+
+const safeDecodeURIComponent=(value:string):string|null=>{
+ try{return decodeURIComponent(value)}catch{return null}
+}
+
+const publicHtmlResponse=async(c:any)=>{
+ const url=new URL(c.req.url)
+ const slugPath=url.pathname.startsWith('/products/')?url.pathname.slice('/products/'.length):''
+ const needsProducts=url.pathname==='/'||url.pathname==='/collections'
+ const decodedSlug=safeDecodeURIComponent(slugPath)
+ const [products,settings]=await Promise.all([
+  slugPath
+   ? decodedSlug!==null?db(c.env,'findOne',['products',{slug:decodedSlug,isActive:true}]).then(product=>product?[publicSeoProduct(product)]:[]):Promise.resolve([])
+   : needsProducts?loadActiveSeoProductsForEnv(c.env):Promise.resolve([] as SeoProduct[]),
+  db(c.env,'findOne',['storeSettings',{key:'primary'}]),
+ ])
+ const page=createPublicSeoPage(url,products,storeSupportSettings(settings))
+ if(!page)return c.env.ASSETS.fetch(c.req.raw)
+ const template=await c.env.ASSETS.fetch(new Request(`${url.origin}/`,{method:'GET'}))
+ if(!template.ok)return template
+ const body=renderSeoDocument(await template.text(),page.page)
+ const headers=new Headers(template.headers)
+ headers.set('Content-Type','text/html; charset=utf-8')
+ headers.set('Cache-Control',page.status===200?'public, max-age=0, s-maxage=300, stale-while-revalidate=60':'public, max-age=0, s-maxage=60')
+ headers.set('X-Robots-Tag',page.page.robots)
+ headers.delete('Content-Length')
+ headers.delete('Content-Encoding')
+ headers.delete('ETag')
+ headers.delete('Last-Modified')
+ headers.delete('Content-MD5')
+ return new Response(body,{status:page.status,headers})
+}
+
+const loadActiveSeoProductsForEnv=async(env:Env):Promise<SeoProduct[]>=>(
+ (await db(env,'find',['products',{isActive:true},{sort:{createdAt:-1}}])).map(publicSeoProduct)
+)
+
+const canonicalizePublicUrl=async(c:any,next:any)=>{
+ const url=new URL(c.req.url)
+ const path=url.pathname
+ const canonicalPath=path.length>1?path.replace(/\/+$/,''):path
+ const contentPath=canonicalPath==='/'||[
+  '/collections','/about','/contact','/privacy-policy','/terms-and-conditions',
+  '/refund-and-cancellation-policy','/shipping-and-delivery-policy',
+ ].includes(canonicalPath)||/^\/products\/[^/]+$/.test(canonicalPath)||[
+  '/sitemap.xml','/robots.txt','/google-merchant-feed.xml',
+ ].includes(canonicalPath)
+ if(!contentPath){await next();return}
+ if(url.hostname==='www.nilacollectionz.in'){
+  url.hostname='nilacollectionz.in'
+  url.protocol='https:'
+  return c.redirect(url.toString(),301)
+ }
+ if(url.protocol==='http:'&&url.hostname==='nilacollectionz.in'){
+  url.protocol='https:'
+  return c.redirect(url.toString(),301)
+ }
+ if(path!==canonicalPath){
+  url.pathname=canonicalPath
+  return c.redirect(url.toString(),301)
+ }
+ await next()
+}
+app.use('*',canonicalizePublicUrl)
+
+app.get('/',publicHtmlResponse)
+app.get('/collections',publicHtmlResponse)
+app.get('/products/:slug',publicHtmlResponse)
+app.get('/about',publicHtmlResponse)
+app.get('/contact',publicHtmlResponse)
+app.get('/privacy-policy',publicHtmlResponse)
+app.get('/terms-and-conditions',publicHtmlResponse)
+app.get('/refund-and-cancellation-policy',publicHtmlResponse)
+app.get('/shipping-and-delivery-policy',publicHtmlResponse)
+
+const staticSitemapEntries=(products:SeoProduct[]):SitemapEntry[]=>{
+ const activeProducts=products.filter(product=>product.isActive!==false)
+ const latestModified=(items:SeoProduct[])=>items.map(sitemapLastModified).filter((value):value is string=>Boolean(value)).sort().pop()
+ const paths=[
+  '/',
+  '/collections',
+  ...sitemapCategoryPaths(products),
+  '/about',
+  '/contact',
+  '/privacy-policy',
+  '/terms-and-conditions',
+  '/refund-and-cancellation-policy',
+  '/shipping-and-delivery-policy',
+ ]
+ return paths.map(path=>{
+  let lastModified:string|undefined
+  if(path==='/'||path==='/collections')lastModified=latestModified(activeProducts)
+  else if(path.startsWith('/collections?category=')){
+   const category=new URL(path,SEO_ORIGIN).searchParams.get('category')
+   lastModified=latestModified(activeProducts.filter(product=>getSeoProductCategory(product)===category))
+  }else if(POLICY_DEFINITIONS.some(policy=>path===`/${policy.id}`)){
+   lastModified=`${POLICY_EFFECTIVE_DATE}T00:00:00.000Z`
+  }
+  return{url:`${SEO_ORIGIN}${path}`,...(lastModified?{lastModified}:{})}
+ })
+}
+app.get('/sitemap.xml',async c=>{
+ const products=await loadActiveSeoProductsForEnv(c.env)
+ const staticEntries=staticSitemapEntries(products)
+ const productEntries=productSitemapEntries(products)
+ const headers={'Content-Type':'application/xml; charset=utf-8','Cache-Control':'public, max-age=0, s-maxage=300, stale-while-revalidate=60'}
+ if(staticEntries.length+productEntries.length<=50000)return new Response(renderSitemap([...staticEntries,...productEntries]),{headers})
+ const chunks=Math.ceil(productEntries.length/45000)
+ const urls=[`${SEO_ORIGIN}/sitemap-static.xml`,...Array.from({length:chunks},(_,index)=>`${SEO_ORIGIN}/sitemap-products-${index+1}.xml`)]
+ return new Response(renderSitemapIndex(urls),{headers})
+})
+app.get('/sitemap-static.xml',async c=>{
+ const products=await loadActiveSeoProductsForEnv(c.env)
+ return new Response(renderSitemap(staticSitemapEntries(products)),{
+  headers:{'Content-Type':'application/xml; charset=utf-8','Cache-Control':'public, max-age=0, s-maxage=300, stale-while-revalidate=60'},
+ })
+})
+app.get('/sitemap-products-*',async c=>{
+ const match=new URL(c.req.url).pathname.match(/^\/sitemap-products-(\d+)\.xml$/)
+ const part=match?Number(match[1]):0
+ if(!Number.isSafeInteger(part)||part<1)return error(c,'Sitemap part not found',404)
+ const products=await loadActiveSeoProductsForEnv(c.env)
+ const entries=productSitemapEntries(products)
+ const start=(part-1)*45000
+ if(start>=entries.length)return error(c,'Sitemap part not found',404)
+ return new Response(renderSitemap(entries.slice(start,start+45000)),{
+  headers:{'Content-Type':'application/xml; charset=utf-8','Cache-Control':'public, max-age=0, s-maxage=300, stale-while-revalidate=60'},
+ })
+})
+app.get('/robots.txt',()=>new Response([
+ 'User-agent: *',
+ 'Allow: /',
+ 'Disallow: /admin',
+ 'Disallow: /api/admin/',
+ 'Disallow: /api/checkout/',
+ 'Disallow: /api/orders/',
+ 'Disallow: /api/payments/',
+ 'Disallow: /api/notifications/',
+ 'Allow: /api/images/',
+ 'Disallow: /cart',
+ 'Disallow: /checkout',
+ 'Disallow: /order-confirmation/',
+ 'Disallow: /collections?search=',
+ `Sitemap: ${SEO_ORIGIN}/sitemap.xml`,
+ '',
+ ].join('\n'),{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'public, max-age=3600'}}))
+app.get('/google-merchant-feed.xml',async c=>{
+ const products=await loadActiveSeoProductsForEnv(c.env)
+ return new Response(renderMerchantFeed(products),{
+  headers:{'Content-Type':'application/xml; charset=utf-8','Cache-Control':'public, max-age=0, s-maxage=300, stale-while-revalidate=60','X-Robots-Tag':'noindex,nofollow'},
+ })
+})
+
 app.get('/api/products', async c => {
   const {search,active,featured}=c.req.query()
   const query:any={isActive:active==='false'?false:true}
@@ -800,89 +1003,47 @@ app.post('/api/contact', async c => {
   return ok(c,{success:true})
 })
 
-const cookieSecret = (c:any) => c.env.ADMIN_COOKIE_SECRET||c.env.JWT_SECRET||''
-const setupTokenMatches=(expected:string,supplied:string)=>{
-  if(!expected||expected.length!==supplied.length)return false
-  let difference=0
-  for(let index=0;index<expected.length;index++)difference|=expected.charCodeAt(index)^supplied.charCodeAt(index)
-  return difference===0
-}
 const orderTokenMatches=(expected:string,supplied:string)=>{
   if(!expected||expected.length!==supplied.length)return false
   let difference=0
   for(let index=0;index<expected.length;index++)difference|=expected.charCodeAt(index)^supplied.charCodeAt(index)
   return difference===0
 }
-const authenticatedAdmin = async (c:any)=>{
-  const token=getCookie(c,'nila_admin')
-  if(!token||!cookieSecret(c))return null
-  const parts=token.split('.')
-  if(parts.length!==2||parts[0].length<16||parts[1]!==await hmac(cookieSecret(c),parts[0]))return null
-  const session=await db(c.env,'findOne',['adminSessions',{_id:parts[0]}])
-  if(!session||Number(session.expiresAt)<=Date.now())return null
-  const user=await db(c.env,'findOne',['adminUsers',{_id:session.adminUserId,isActive:true}])
-  if(!user||Number(user.sessionVersion||0)!==Number(session.sessionVersion||0))return null
-  return {user,session}
+const ADMIN_SESSION_COOKIE='__Host-nila_admin_session'
+const AUTH_COOKIE_OPTIONS={httpOnly:true,secure:true,sameSite:'Lax' as const,path:'/'}
+const clearAdminCookies=(c:any)=>{
+  deleteCookie(c,ADMIN_SESSION_COOKIE,{...AUTH_COOKIE_OPTIONS})
+  deleteCookie(c,'__Host-nila_admin_identity',{...AUTH_COOKIE_OPTIONS})
+  deleteCookie(c,'__Host-nila_google_oauth',{...AUTH_COOKIE_OPTIONS})
+  deleteCookie(c,'nila_admin',{path:'/'})
 }
+const authenticatedAdmin = async (c:any)=>{
+  const jwtSecret=configuredAdminSessionSecret(c.env)
+  if(!jwtSecret)return null
+  const claims=await verifyAdminSessionJwt(jwtSecret,getCookie(c,ADMIN_SESSION_COOKIE))
+  if(!claims)return null
+  const session=await db(c.env,'findOne',['adminSessions',{_id:claims.jti}])
+  if(!session||session.adminUserId!==claims.sub||Number(session.expiresAt)<=Date.now())return null
+  const storedUser=await db(c.env,'findOne',['adminUsers',{_id:claims.sub,isActive:true}])
+  if(!storedUser||Number(storedUser.sessionVersion||0)!==Number(session.sessionVersion||0))return null
+  return {user:storedUser as AdminUserRecord,session:session as AdminSessionRecord}
+}
+const isAllowedAdminRequest=(c:any)=>isCanonicalAdminOrigin(new URL(c.req.url).origin)
 const requireAdmin = async (c:any,next:any) => {
-  if(c.req.path==='/api/admin/login'||c.req.path==='/api/admin/setup'){await next();return}
+  if(!isAllowedAdminRequest(c))return error(c,'Forbidden',403)
+  if(['/api/admin/login','/api/admin/logout'].includes(c.req.path)){await next();return}
+  if(!configuredAdminSessionSecret(c.env))return error(c,'Admin authentication is not configured',503)
   const authentication=await authenticatedAdmin(c)
   if(!authentication) return error(c,'Unauthorized',401)
-  if(!cookieSecret(c))return error(c,'Admin authentication is not configured',503)
   const {user,session}=authentication
   c.set('adminUser',user)
   c.set('adminSession',session)
   await next()
 }
-async function hmac(secret:string,value:string){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);const sig=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(value));return Array.from(new Uint8Array(sig)).map(b=>b.toString(16).padStart(2,'0')).join('')}
 
+app.use('/api/admin',requireAdmin)
 app.use('/api/admin/*',requireAdmin)
-app.post('/api/admin/setup',async c=>{
-  const setupToken=c.env.ADMIN_SETUP_TOKEN||''
-  if(!setupToken)return error(c,'Local administrator setup is not configured',503)
-  const hostname=new URL(c.req.url).hostname.toLowerCase()
-  if(!['localhost','127.0.0.1','::1','[::1]'].includes(hostname))return error(c,'Administrator setup is available only on this computer',403)
-  const authorization=c.req.header('authorization')||''
-  const suppliedToken=authorization.match(/^Bearer ([a-f0-9]{64})$/i)?.[1]||''
-  if(!setupTokenMatches(setupToken,suppliedToken))return error(c,'Unauthorized',401)
-  const body=await c.req.json<any>().catch(()=>null)
-  const username=String(body?.username||'').trim().toLowerCase()
-  if(!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username))return error(c,'Username must be 3–32 letters, numbers, dots, underscores or hyphens')
-  if(typeof body?.password!=='string')return error(c,'A password is required')
-  const passwordBytes=new TextEncoder().encode(body.password).length
-  if(passwordBytes<12||passwordBytes>72)return error(c,'Password must contain 12-72 UTF-8 bytes')
-  if(new Set(['password123!','password123','admin12345678','qwerty123456','letmein123456','welcome12345']).has(body.password.toLowerCase()))return error(c,'Choose a less common password')
-  const {hash}=await import('bcryptjs')
-  const now=new Date().toISOString()
-  const user={_id:crypto.randomUUID(),username,role:'Administrator',passwordHash:await hash(body.password,12),sessionVersion:0,isActive:true,createdAt:now,updatedAt:now}
-  const result=await db(c.env,'createInitialAdmin',['adminUsers',user])
-  if(!result.success){
-    if(result.reason==='already-exists')return error(c,'An administrator account already exists. No accounts were changed.',409)
-    return error(c,'Unable to create the administrator account',400)
-  }
-  return ok(c,{success:true,username},201)
-})
-app.post('/api/admin/login', async c => {
-  const body=await c.req.json<any>().catch(()=>null)
-  const username=String(body?.username||body?.email||'').trim().toLowerCase()
-  if(!username||typeof body?.password!=='string'||!body.password)return error(c,'Username and password are required')
-  if(!cookieSecret(c))return error(c,'Admin authentication is not configured',503)
-  let user=await db(c.env,'findOne',['adminUsers',{email:username,isActive:true}])||await db(c.env,'findOne',['adminUsers',{username,isActive:true}])
-  if(!user){
-    await bootstrapAdminFromEnvironment(c.env,username,body.password)
-    user=await db(c.env,'findOne',['adminUsers',{email:username,isActive:true}])||await db(c.env,'findOne',['adminUsers',{username,isActive:true}])
-  }
-  if(!user) return error(c,'Invalid credentials',401)
-  const valid=await bcryptVerify(body.password,String(user.passwordHash||''))
-  if(!valid) return error(c,'Invalid credentials',401)
-  const sessionId=crypto.randomUUID()
-  const expiresAt=Date.now()+8*60*60*1000
-  const session={_id:sessionId,adminUserId:user._id,sessionVersion:Number(user.sessionVersion)||0,createdAt:new Date().toISOString(),expiresAt}
-  await db(c.env,'insertOne',['adminSessions',session])
-  const signature=await hmac(cookieSecret(c),sessionId)
-  setCookie(c,'nila_admin',`${sessionId}.${signature}`,{httpOnly:true,secure:new URL(c.req.url).protocol==='https:',sameSite:'Strict',path:'/',maxAge:28800})
-  return ok(c,{email:user.email||user.username,username:user.username||user.email,role:user.role})
-})
+async function bcryptVerify(password:string,hash:string){const { compare }=await import('bcryptjs');return compare(password,hash)}
 async function bootstrapAdminFromEnvironment(env:Env,username:string,password:string){
   const configuredUsername=String(env.ADMIN_USERNAME||'').trim().toLowerCase()
   const configuredPassword=env.ADMIN_PASSWORD||''
@@ -895,10 +1056,55 @@ async function bootstrapAdminFromEnvironment(env:Env,username:string,password:st
   const user={_id:crypto.randomUUID(),username:configuredUsername,role:'Administrator',passwordHash:await hash(configuredPassword,12),sessionVersion:0,isActive:true,createdAt:now,updatedAt:now}
   await db(env,'createInitialAdmin',['adminUsers',user])
 }
-async function bcryptVerify(password:string,hash:string){const { compare }=await import('bcryptjs');return compare(password,hash)}
-app.post('/api/admin/logout',async c=>{const session=c.get('adminSession');if(session?._id)await db(c.env,'deleteOne',['adminSessions',{_id:session._id}]);deleteCookie(c,'nila_admin',{path:'/'});return ok(c,{success:true})})
+app.post('/api/admin/setup',async c=>error(c,'Admin setup is disabled',410))
+app.post('/api/admin/login',async c=>{
+  const jwtSecret=configuredAdminSessionSecret(c.env)
+  if(!jwtSecret)return error(c,'Admin authentication is not configured',503)
+  const body=await c.req.json<any>().catch(()=>null)
+  const username=String(body?.username||body?.email||'').trim().toLowerCase()
+  if(!username||typeof body?.password!=='string'||!body.password)return error(c,'Username and password are required')
+  let user=await db(c.env,'findOne',['adminUsers',{email:username,isActive:true}])||await db(c.env,'findOne',['adminUsers',{username,isActive:true}])
+  if(!user){
+    await bootstrapAdminFromEnvironment(c.env,username,body.password)
+    user=await db(c.env,'findOne',['adminUsers',{email:username,isActive:true}])||await db(c.env,'findOne',['adminUsers',{username,isActive:true}])
+  }
+  if(!user)return error(c,'Invalid credentials',401)
+  if(!await bcryptVerify(body.password,String(user.passwordHash||'')))return error(c,'Invalid credentials',401)
+  const now=Math.floor(Date.now()/1000)
+  const expiresAt=now+ADMIN_SESSION_LIFETIME_SECONDS
+  const claims:AdminSessionClaims={
+    iss:ADMIN_SESSION_ISSUER,aud:ADMIN_SESSION_AUDIENCE,sub:user._id,
+    role:'Administrator',
+    jti:crypto.randomUUID(),iat:now,nbf:now,exp:expiresAt
+  }
+  const sessionToken=await createAdminSessionJwt(jwtSecret,claims)
+  const session={_id:claims.jti,adminUserId:user._id,sessionVersion:Number(user.sessionVersion)||0,createdAt:new Date(now*1000).toISOString(),expiresAt:expiresAt*1000}
+  await db(c.env,'insertOne',['adminSessions',session])
+  setCookie(c,ADMIN_SESSION_COOKIE,sessionToken,{...AUTH_COOKIE_OPTIONS,maxAge:ADMIN_SESSION_LIFETIME_SECONDS})
+  return ok(c,{username:user.username||user.email,role:user.role||'Administrator'})
+})
+app.post('/api/admin/logout',async c=>{
+  const authentication=await authenticatedAdmin(c)
+  if(authentication?.session?._id)await db(c.env,'deleteOne',['adminSessions',{_id:authentication.session._id}])
+  clearAdminCookies(c)
+  c.header('Cache-Control','no-store')
+  return ok(c,{success:true})
+})
 app.get('/api/admin/me',async c=>{const user=c.get('adminUser');return ok(c,{authenticated:true,username:user.username||user.email,role:user.role||'Administrator'})})
 app.get('/api/admin/account',async c=>{const user=c.get('adminUser');return ok(c,{username:user.username||user.email,role:user.role||'Administrator'})})
+app.get('/admin/unauthorized',c=>{
+  if(!isAllowedAdminRequest(c))return c.text('Forbidden',403)
+  c.header('Cache-Control','no-store')
+  c.header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+  c.header('X-Content-Type-Options','nosniff')
+  return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>403 Unauthorized Access</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#faf8f5;color:#2d2925;font-family:Arial,sans-serif}.panel{text-align:center;background:#fff;border:1px solid #e8dfd3;padding:42px 32px;max-width:460px;width:calc(100% - 48px)}.brand{font-family:Georgia,serif;letter-spacing:.18em;color:#745b46;font-size:15px}.code{margin:28px 0 8px;color:#987b5c;font-size:13px;letter-spacing:.16em}.title{margin:0;font:500 27px Georgia,serif}.message{margin:14px 0 0;color:#6b6259;line-height:1.6}</style></head><body><main class="panel"><div class="brand">NILA COLLECTIONZ</div><div class="code">403</div><h1 class="title">Unauthorized Access</h1><p class="message">Cloudflare Access could not verify authorization for this administrator route.</p></main></body></html>`,403)
+})
+const serveAdminAssets=async(c:any)=>{
+  if(!isAllowedAdminRequest(c))return c.text('Forbidden',403)
+  return c.env.ASSETS.fetch(c.req.raw)
+}
+app.all('/admin',serveAdminAssets)
+app.all('/admin/*',serveAdminAssets)
 app.post('/api/admin/account/password',async c=>{
   const user=c.get('adminUser')
   const body=await c.req.json<any>().catch(()=>null)
@@ -916,7 +1122,7 @@ app.post('/api/admin/account/password',async c=>{
   const passwordHash=await hash(body.newPassword,12)
   const changed=await db(c.env,'changeAdminPassword',['adminUsers',user._id,currentHash,passwordHash])
   if(!changed.success)return error(c,changed.reason==='changed'?'Password changed in another request. Sign in again.':'Unable to update password',409)
-  deleteCookie(c,'nila_admin',{path:'/'})
+  deleteCookie(c,ADMIN_SESSION_COOKIE,{...AUTH_COOKIE_OPTIONS})
   return ok(c,{success:true,sessionInvalidated:true})
 })
 app.get('/api/admin/customers',async c=>{
@@ -1048,7 +1254,7 @@ app.get('/api/admin/reports/sales',async c=>{
   for(const entry of selected){
     const order=entry.order
     const lines=entry.lines.length?entry.lines:[{name:'—',sku:'',category:'',quantity:0,net:Number(order.subtotal||0),gross:Number(order.subtotal||0)+Number(order.discountAmount||0),discount:Number(order.discountAmount||0)}]
-    lines.forEach((line:any,index:number)=>rows.push({orderId:order.orderNumber||order._id,orderDate:entry.orderDate,customerName:order.customer?.name||'Customer',productName:line.name,quantity:line.quantity,originalAmount:line.gross,discount:line.discount,netProductAmount:line.net,shippingCharge:index===0?entry.shipping:0,totalAmount:index===0?entry.orderTotal:0,paymentMethod:order.paymentMethod||'Not recorded',paymentStatus:order.paymentStatus||'Not recorded',orderStatus:order.orderStatus||'Not recorded',deliveryPartner:order.deliveryPartner||order.courierName||'Not recorded'}))
+    lines.forEach((line:any,index:number)=>rows.push({orderId:order.displayOrderNumber||order.orderNumber||order._id,orderDate:entry.orderDate,customerName:order.customer?.name||'Customer',productName:line.name,quantity:line.quantity,originalAmount:line.gross,discount:line.discount,netProductAmount:line.net,shippingCharge:index===0?entry.shipping:0,totalAmount:index===0?entry.orderTotal:0,paymentMethod:order.paymentMethod||'Not recorded',paymentStatus:order.paymentStatus||'Not recorded',orderStatus:order.orderStatus||'Not recorded',deliveryPartner:order.deliveryPartner||order.courierName||'Not recorded'}))
   }
   rows.sort((left,right)=>right.orderDate.localeCompare(left.orderDate)||left.orderId.localeCompare(right.orderId))
   const daily=new Map<string,number>()
@@ -1175,7 +1381,7 @@ app.delete('/api/admin/images/*',async c=>{const key=new URL(c.req.url).pathname
 app.get('/api/images/*',async c=>{const key=new URL(c.req.url).pathname.replace(/^\/api\/images\//,'');const object=await c.env.PRODUCT_IMAGES.get(key);if(!object)return error(c,'Image not found',404);const headers=new Headers();object.writeHttpMetadata(headers);headers.set('Cache-Control','public,max-age=31536000,immutable');return new Response(object.body,{headers})})
 
 app.get('/api/admin/orders',async c=>ok(c,await db(c.env,'find',['orders',{}])))
-const adminOrderFilter=(id:string)=>({$or:[{orderNumber:id},{_id:id}]})
+const adminOrderFilter=(id:string)=>({$or:[{orderNumber:id},{displayOrderNumber:id},{_id:id}]})
 app.get('/api/admin/orders/:id',async c=>{const order=await db(c.env,'findOne',['orders',adminOrderFilter(c.req.param('id'))]);return order?ok(c,order):error(c,'Order not found',404)})
 app.get('/api/admin/settings',async c=>{
  c.header('Cache-Control','no-store')
@@ -1185,6 +1391,7 @@ app.get('/api/admin/settings',async c=>{
 const shippingLabelRecord=(order:any)=>({
 _id:String(order._id),
 orderNumber:String(order.orderNumber||order._id),
+displayOrderNumber:String(order.displayOrderNumber||order.orderNumber||order._id),
 orderStatus:String(order.orderStatus||'Pending'),
 createdAt:typeof order.createdAt==='string'?order.createdAt:'',
 deliveryPartner:typeof order.deliveryPartner==='string'?order.deliveryPartner:'',
@@ -1224,7 +1431,7 @@ const allOrders=await db(c.env,'find',['orders',{}])
 const eligible=allOrders.filter((order:any)=>String(order.orderStatus||'').toLowerCase()!=='cancelled')
 const base=eligible.filter((order:any)=>{
  const customer=order.customer||{}
- const text=`${order.orderNumber||order._id} ${customer.name||''} ${customer.phone||''} ${customer.pin||''}`.toLowerCase()
+ const text=`${order.displayOrderNumber||''} ${order.orderNumber||order._id} ${customer.name||''} ${customer.phone||''} ${customer.pin||''}`.toLowerCase()
  const date=indiaDateKey(order.createdAt)
  return (!search||text.includes(search))&&(!from||date>=from)&&(!to||date<=to)&&(!orderStatus||String(order.orderStatus||'Pending').toLowerCase()===orderStatus)
 })
@@ -1289,7 +1496,7 @@ app.post('/api/admin/orders/:id/issue-access',async c=>{
  const accessToken=crypto.randomUUID()
  const issuedAt=new Date().toISOString()
  await db(c.env,'updateOne',['orders',{_id:order._id},{$set:{accessToken,accessTokenIssuedAt:issuedAt,accessTokenIssuedBy:String(c.get('adminUser')?._id||''),accessTokenScope:'single-order',updatedAt:issuedAt}}])
- return ok(c,{success:true,accessUrl:`/order-confirmation/${encodeURIComponent(order.orderNumber||order._id)}#access=${encodeURIComponent(accessToken)}`})
+ return ok(c,{success:true,accessUrl:`/order-confirmation/${encodeURIComponent(order.displayOrderNumber||order.orderNumber||order._id)}#access=${encodeURIComponent(accessToken)}`})
 })
 app.put('/api/admin/orders/:id',async c=>{
   const id=c.req.param('id')
@@ -1473,7 +1680,7 @@ app.post('/api/orders',async c=>{
  const result=await db(c.env,'reserveOrder',['orders',order])
  for(const product of result.restocked||[])await sendRestockNotifications(c.env,product,product.notificationOrigin||new URL(c.req.url).origin)
  if(!result.success)return error(c,result.reason==='unavailable'?'Requested quantity is no longer available':'Unable to reserve product stock',409)
- return ok(c,{orderId:orderNumber,orderNumber,total,customerId:result.order.customerId,reservationToken,accessToken,stockReservationExpiresAt:expiresAt},201)
+ return ok(c,{orderId:orderNumber,orderNumber,displayOrderNumber:result.order.displayOrderNumber,total,customerId:result.order.customerId,reservationToken,accessToken,stockReservationExpiresAt:expiresAt},201)
 })
 app.post('/api/orders/:id/cancel-reservation',async c=>{
  const body=await c.req.json<any>().catch(()=>null)
@@ -1487,7 +1694,8 @@ app.post('/api/orders/:id/cancel-reservation',async c=>{
  return ok(c,{success:true,alreadyReleased:Boolean(result.alreadyReleased)})
 })
 app.get('/api/orders/:id',async c=>{
- const order=await db(c.env,'findOne',['orders',{orderNumber:c.req.param('id')}])
+ const id=c.req.param('id')
+ const order=await db(c.env,'findOne',['orders',{$or:[{orderNumber:id},{displayOrderNumber:id}]}])
  if(!order)return error(c,'Order not found',404)
  const admin=await authenticatedAdmin(c)
  const suppliedAccessToken=c.req.header('x-order-access-token')||''

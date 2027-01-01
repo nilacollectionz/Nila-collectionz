@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock3, Eye, FilterX, MoreHorizontal, PackageCheck, Printer, RefreshCw, Search } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Clock3, Eye, FilterX, MoreHorizontal, PackageCheck, Printer, RefreshCw, Search } from 'lucide-react'
 import { LABELS_PER_PAGE, ShippingLabelPreview, senderFromSettings, shippingLabelPages, type SenderAddress, type ShippingLabelOrder } from './ShippingLabels'
+import { AdminFilterDatePicker, AdminFilterDropdown } from './AdminFilterControls'
+import { getOrderDisplayNumber } from './order-numbers'
 import { useAdminToasts } from './useAdminToasts'
 import './shipping-labels-management.css'
 
@@ -290,7 +292,7 @@ function ShippingLabelsManager({active}:{active:boolean}){
   {value:'printed',label:'Printed',count:result.counts.printed},
   {value:'reprinted',label:'Reprinted',count:result.counts.reprinted}
  ]
- const orderKey=(record:ShippingLabelRecord)=>record.orderNumber||record._id
+ const orderKey=(record:ShippingLabelRecord)=>getOrderDisplayNumber(record)
  const hasFilters=Boolean(search||from||to||orderStatus||sort!=='newest')
  const emptyMessage=search||from||to||orderStatus?'No shipping labels match your filters.':status==='not_printed'?'All shipping labels are up to date.':status==='printed'?'No printed shipping labels yet.':'No shipping labels found.'
 
@@ -299,14 +301,23 @@ function ShippingLabelsManager({active}:{active:boolean}){
   <nav className="shipping-status-tabs" aria-label="Shipping label print status">{statusTabs.map(tab=><button type="button" key={tab.value} className={status===tab.value?'active':''} aria-pressed={status===tab.value} onClick={()=>{setStatus(tab.value as PrintStatus);setPage(1)}}>{tab.label}<span>{tab.count}</span></button>)}</nav>
   <div className="shipping-manager-filters">
    <label className="shipping-manager-search"><Search aria-hidden="true"/><input value={search} onChange={event=>{setSearch(event.target.value);setPage(1)}} placeholder="Search order, customer, mobile or PIN" aria-label="Search shipping labels"/></label>
-   <label className="shipping-manager-date"><CalendarDays aria-hidden="true"/><input type="date" aria-label="From date" value={from} onChange={event=>{setFrom(event.target.value);setPage(1)}}/></label>
-   <label className="shipping-manager-date"><CalendarDays aria-hidden="true"/><input type="date" aria-label="To date" value={to} onChange={event=>{setTo(event.target.value);setPage(1)}}/></label>
-   <label className="shipping-manager-select"><PackageCheck aria-hidden="true"/><select aria-label="Order status" value={orderStatus} onChange={event=>{setOrderStatus(event.target.value);setPage(1)}}><option value="">All order statuses</option>{ORDER_STATUSES.map(value=><option key={value} value={value.toLowerCase()}>{value}</option>)}</select><ChevronDown aria-hidden="true"/></label>
-   <label className="shipping-manager-select"><Clock3 aria-hidden="true"/><select aria-label="Sort order" value={sort} onChange={event=>{setSort(event.target.value as 'newest'|'oldest');setPage(1)}}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select><ChevronDown aria-hidden="true"/></label>
+   <AdminFilterDatePicker className="shipping-manager-date" value={from} label="From date" maxDate={to||undefined} onChange={value=>{setFrom(value);if(to&&value>to)setTo('');setPage(1)}}/>
+   <AdminFilterDatePicker className="shipping-manager-date" value={to} label="To date" minDate={from||undefined} onChange={value=>{setTo(value);setPage(1)}}/>
+   <AdminFilterDropdown className="shipping-manager-select" ariaLabel="Order status" value={orderStatus} options={[{value:'',label:'All order statuses'},...ORDER_STATUSES.map(value=>({value:value.toLowerCase(),label:value}))]} onChange={value=>{setOrderStatus(value);setPage(1)}} icon={<PackageCheck aria-hidden="true"/>}/>
+   <AdminFilterDropdown className="shipping-manager-select" ariaLabel="Sort order" value={sort} options={[{value:'newest',label:'Newest first'},{value:'oldest',label:'Oldest first'}]} onChange={value=>{setSort(value as 'newest'|'oldest');setPage(1)}} icon={<Clock3 aria-hidden="true"/>}/>
    <button type="button" className="shipping-manager-reset" disabled={!hasFilters} onClick={clearFilters}><FilterX aria-hidden="true"/>Reset Filters</button>
   </div>
   {error&&<div className="shipping-manager-error" role="alert"><CircleAlert aria-hidden="true"/><span>{error}</span></div>}
-  {selected.size>0&&<div className="shipping-selection-toolbar"><div><strong>{selected.size} selected · {selectedSheetCount} A4 sheet{selectedSheetCount===1?'':'s'}</strong><span>Selections are kept when changing pages and filters.</span></div><div><button type="button" disabled={busy} onClick={()=>void selectFiltered(status)}>Select All Filtered Orders</button><button type="button" disabled={busy} onClick={()=>void selectFiltered('not_printed')}>Select Unprinted</button><button type="button" onClick={()=>setSelected(new Map())}>Clear Selection</button><button type="button" className="primary" disabled={busy||!selected.size} onClick={onPrintClick}><Printer aria-hidden="true"/>Print Labels</button></div></div>}
+  <div className="shipping-selection-toolbar" aria-label="Shipping label selection and print controls">
+   <div className="shipping-selection-summary" aria-live="polite">
+    <div className="shipping-selection-metric"><span>Selected Orders</span><strong>{selected.size}</strong></div>
+    <div className="shipping-selection-metric"><span>Required A4 Sheets</span><strong>{selectedSheetCount}</strong></div>
+   </div>
+   <div className="shipping-selection-actions">
+    <span className="shipping-selection-hint">{selected.size?'Selections are kept when changing pages and filters.':'Select orders to enable printing.'}</span>
+    <div className="shipping-selection-buttons"><button type="button" disabled={busy} onClick={()=>void selectFiltered(status)}>Select All Filtered Orders</button><button type="button" disabled={busy} onClick={()=>void selectFiltered('not_printed')}>Select Unprinted</button><button type="button" disabled={!selected.size} onClick={()=>setSelected(new Map())}>Clear Selection</button><button type="button" className="primary" disabled={busy||!selected.size} onClick={onPrintClick}><Printer aria-hidden="true"/>Print Labels</button></div>
+   </div>
+  </div>
   <div className="shipping-manager-table-scroll"><table className="shipping-manager-table"><thead><tr>
    <th className="shipping-manager-checkbox"><input ref={headerCheckboxRef} type="checkbox" aria-label="Select all eligible labels on this page" checked={allPageSelected} onChange={()=>updateSelection(result.items,!allPageSelected)} disabled={!result.items.length||loading||busy}/></th>
    <th>Order ID</th><th>Customer</th><th>PIN Code</th><th>Order Date</th><th>Print Status</th><th>Last Printed</th><th>Print Count</th><th>Actions</th>

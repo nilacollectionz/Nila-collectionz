@@ -15,6 +15,8 @@ import { useAdminToasts } from './useAdminToasts'
 import PolicyPage from './PolicyPage'
 import { DEFAULT_POLICY_SUPPORT, POLICY_IDS, POLICY_VERSION, type PolicySupportSettings } from './policy-content'
 import { ProductDescription } from './ProductDescription'
+import { getOrderDisplayNumber } from './order-numbers'
+import { updateStorefrontSeo } from './seo'
 
 export type Product = { _id:string; name:string; slug:string; sku:string; description:string; price:number; originalPrice?:number; stockQuantity:number; color?:string; category?:string; fabricDetails?:string; careInstructions?:string; images:{url:string;alt:string;isMain:boolean;position:number}[]; isFeatured:boolean; isActive:boolean; createdAt:string }
 export type CartItem = { product:Product; quantity:number }
@@ -25,6 +27,7 @@ const STORE_FACEBOOK_URL='https://www.facebook.com/share/1FAt8WBbAL/'
 
 const formatINR = (value:number) => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(value)
 const readCart=():CartItem[]=>{try{return JSON.parse(localStorage.getItem('nila-cart')||'[]')}catch{return[]}}
+const productImageAlt=(product:Product,alt?:string)=>alt?.trim()||[product.name,product.fabricDetails,product.color].filter(Boolean).join(' · ')
 
 function FacebookIcon(){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073c0 6.02 4.388 11.016 10.125 11.87v-8.388H7.078v-3.482h3.047V9.417c0-3.01 1.792-4.669 4.533-4.669 1.312 0 2.686.236 2.686.236v2.976h-1.514c-1.491 0-1.956.931-1.956 1.887v2.226h3.328l-.532 3.482h-2.796v8.388C19.612 23.089 24 18.093 24 12.073Z"/></svg>}
 
@@ -117,8 +120,8 @@ function Footer({support}:{support:PolicySupportSettings}){
  </footer>
 }
 
-function ProductCard({p,onAdd}:{p:Product,onAdd:(p:Product,quantity?:number)=>void}){const img=p.images?.sort((a,b)=>a.position-b.position)[0]?.url
- return <article className="product-card"><Link to={`/products/${p.slug}`} className="product-image">{img?<img src={img} alt={p.name} loading="lazy"/>:<div className="image-placeholder">Nila Collectionz</div>}</Link><div className="product-info"><h3><Link to={`/products/${p.slug}`}>{p.name}</Link></h3><p className="price">{formatINR(p.price)} {p.originalPrice&&p.originalPrice>p.price&&<del>{formatINR(p.originalPrice)}</del>}</p><button type="button" className="product-card-cart-button" disabled={!p.stockQuantity} onClick={()=>onAdd(p)}>{p.stockQuantity&&<ShoppingBag aria-hidden="true"/>}<span>{p.stockQuantity?'Add to Cart':'Sold Out'}</span></button></div></article>}
+function ProductCard({p,onAdd,priority=false}:{p:Product;onAdd:(p:Product,quantity?:number)=>void;priority?:boolean}){const image=[...(p.images||[])].sort((a,b)=>a.position-b.position)[0]
+ return <article className="product-card"><Link to={`/products/${p.slug}`} className="product-image">{image?.url?<img src={image.url} alt={productImageAlt(p,image.alt)} loading={priority?'eager':'lazy'} fetchPriority={priority?'high':'auto'} decoding="async" width="600" height="800"/>:<div className="image-placeholder">Nila Collectionz</div>}</Link><div className="product-info"><h3><Link to={`/products/${p.slug}`}>{p.name}</Link></h3><p className="price">{formatINR(p.price)} {p.originalPrice&&p.originalPrice>p.price&&<del>{formatINR(p.originalPrice)}</del>}</p><button type="button" className="product-card-cart-button" disabled={!p.stockQuantity} onClick={()=>onAdd(p)}>{p.stockQuantity&&<ShoppingBag aria-hidden="true"/>}<span>{p.stockQuantity?'Add to Cart':'Sold Out'}</span></button></div></article>}
 
 function EmptyState({title='A beautiful collection is coming soon',text='Our next edit is being prepared. Please visit again shortly.'}:{title?:string;text?:string}){return <div className="empty"><div>NC</div><h2>{title}</h2><p>{text}</p><Link className="button" to="/collections">Explore Collections</Link></div>}
 
@@ -184,7 +187,7 @@ function DiscoverSection({products,categoryImages}:{products:Product[];categoryI
 }
 
 function Home({products,onAdd,categoryImages}:{products:Product[];onAdd:(p:Product,quantity?:number)=>void;categoryImages:CategoryImage[]}){const arrivals=[...products].sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt)).slice(0,6)
- return <main><section className="hero"><div className="hero-image"><img src="/front-main-image.png" alt="Traditional cotton sarees in an elegant festive setting"/><div className="hero-shade"/></div><div className="hero-inner"><div className="hero-copy"><p className="hero-kicker">Celebration of cotton</p><h1>Where Tradition<br/><em>Meets Elegance.</em></h1><p>Discover thoughtfully selected cotton sarees that bring together timeless tradition and everyday comfort.</p><div><Link className="button" to="/collections">Explore Collections</Link></div></div></div></section><DiscoverSection products={products} categoryImages={categoryImages}/><div className="home-arrivals" data-reveal><Section title="New Arrivals">{arrivals.length?<div className="product-grid home-arrivals-grid">{arrivals.map(p=><ProductCard key={p._id} p={p} onAdd={onAdd}/>)}<Link className="home-arrivals-see-all" to="/collections" aria-label="See all collections"><ShoppingBag aria-hidden="true"/><span className="home-arrivals-see-all-title">Explore More</span><span className="home-arrivals-see-all-button">See All Collections <ArrowRight aria-hidden="true"/></span></Link></div>:<EmptyState title="Fresh arrivals are on the way"/>}</Section></div><section className="why" data-reveal><h2>Why choose Nila</h2><div><article><b>01</b><h3>Authentic Cotton</h3><p>Comfortable, breathable sarees chosen with care.</p></article><article><b>02</b><h3>Curated Designs</h3><p>Traditional charm, refined for the modern wardrobe.</p></article><article><b>03</b><h3>Secure Shopping</h3><p>Protected checkout with secure online payment options.</p></article></div></section></main>}
+ return <main><section className="hero"><div className="hero-image"> <img src="/front-main-image.png" alt="Traditional cotton sarees in an elegant festive setting" fetchPriority="high" decoding="async"/><div className="hero-shade"/></div><div className="hero-inner"><div className="hero-copy"><p className="hero-kicker">Celebration of cotton</p><h1>Where Tradition<br/><em>Meets Elegance.</em></h1><p>Discover thoughtfully selected cotton sarees that bring together timeless tradition and everyday comfort.</p><div><Link className="button" to="/collections">Explore Collections</Link></div></div></div></section><DiscoverSection products={products} categoryImages={categoryImages}/><div className="home-arrivals" data-reveal><Section title="New Arrivals">{arrivals.length?<div className="product-grid home-arrivals-grid">{arrivals.map(p=><ProductCard key={p._id} p={p} onAdd={onAdd}/>)}<Link className="home-arrivals-see-all" to="/collections" aria-label="See all collections"><ShoppingBag aria-hidden="true"/><span className="home-arrivals-see-all-title">Explore More</span><span className="home-arrivals-see-all-button">See All Collections <ArrowRight aria-hidden="true"/></span></Link></div>:<EmptyState title="Fresh arrivals are on the way"/>}</Section></div><section className="why" data-reveal><h2>Why choose Nila</h2><div><article><b>01</b><h3>Authentic Cotton</h3><p>Comfortable, breathable sarees chosen with care.</p></article><article><b>02</b><h3>Curated Designs</h3><p>Traditional charm, refined for the modern wardrobe.</p></article><article><b>03</b><h3>Secure Shopping</h3><p>Protected checkout with secure online payment options.</p></article></div></section></main>}
 
 function Section({title,link,children}:{title:string;link?:string;children:ReactNode}){return <section className="section"><div className="section-head"><h2>{title}</h2>{link&&<Link to={link}>View all →</Link>}</div>{children}</section>}
 
@@ -246,7 +249,7 @@ function Collections({products,onAdd,slides,categoryImages}:{products:Product[];
     <button type="button" className="collection-filter-control" aria-haspopup="dialog" aria-expanded={mobileFilter==='sort'} onClick={()=>setMobileFilter('sort')}><ArrowDownUp aria-hidden="true"/><span>{sortLabel}</span><ChevronDown aria-hidden="true"/></button>
     <button type="button" className="collection-filter-control" aria-haspopup="dialog" aria-expanded={mobileFilter==='category'} onClick={()=>setMobileFilter('category')}><LayoutGrid aria-hidden="true"/><span>{categoryLabel}</span><ChevronDown aria-hidden="true"/></button>
    </div>
-   {visible.length?<div className="product-grid">{visible.map(p=><ProductCard key={p._id} p={p} onAdd={onAdd}/>)}</div>:<EmptyState title={selectedCategoryData?`No ${categoryTitle.toLowerCase()} available yet`:'No sarees match your selection'} text="Try changing the search or filters."/>}
+   {visible.length?<div className="product-grid">{visible.map((p,index)=><ProductCard key={p._id} p={p} onAdd={onAdd} priority={index<2}/>)}</div>:<EmptyState title={selectedCategoryData?`No ${categoryTitle.toLowerCase()} available yet`:'No sarees match your selection'} text="Try changing the search or filters."/>}
   </main>
   {mobileFilter&&<div className="collection-filter-backdrop" onClick={()=>setMobileFilter(null)}>
    <section className="collection-filter-dialog" role="dialog" aria-modal="true" aria-labelledby="collection-filter-title" onClick={event=>event.stopPropagation()}>
@@ -262,7 +265,7 @@ function Collections({products,onAdd,slides,categoryImages}:{products:Product[];
  </>
 }
 
-function ProductPage({products,onAdd}:{products:Product[];onAdd:(p:Product,quantity?:number)=>void}){
+function ProductPage({products,onAdd,loading}:{products:Product[];onAdd:(p:Product,quantity?:number)=>void;loading:boolean}){
  const {slug}=useParams()
  const p=products.find(x=>x.slug===slug)
  const [qty,setQty]=useState(1)
@@ -273,12 +276,14 @@ function ProductPage({products,onAdd}:{products:Product[];onAdd:(p:Product,quant
  const [notifyStatus,setNotifyStatus]=useState('')
  const [notifyBusy,setNotifyBusy]=useState(false)
  const touchStart=useRef<number|null>(null)
+ if(!p&&loading)return <main className="product-page" aria-busy="true"><div className="product-detail"><p>Loading saree details…</p></div></main>
  if(!p)return <main className="page"><EmptyState title="Saree not found" text="This product may be unavailable or unpublished."/></main>
  const images=[...p.images].sort((a,b)=>a.position-b.position)
  const related=products.filter(x=>x._id!==p._id&&x.isActive).slice(0,4)
  const whatsapp=`https://wa.me/?text=${encodeURIComponent(`Hello Nila Collectionz, I am interested in ${p.name} (SKU: ${p.sku}), price ${formatINR(p.price)}. ${window.location.href}`)}`
  const available=p.stockQuantity>0
- const category=COLLECTION_CATEGORIES.find(item=>item.id===p.category)?.title
+ const categoryId=getProductCategory(p)
+ const category=COLLECTION_CATEGORIES.find(item=>item.id===categoryId)?.title
  const discount=p.originalPrice&&p.originalPrice>p.price?Math.round(((p.originalPrice-p.price)/p.originalPrice)*100):0
  const submitNotify=async(event:FormEvent<HTMLFormElement>)=>{
   event.preventDefault()
@@ -295,12 +300,13 @@ function ProductPage({products,onAdd}:{products:Product[];onAdd:(p:Product,quant
   finally{setNotifyBusy(false)}
  }
  return <main className="product-page">
+  <nav className="product-breadcrumb" aria-label="Breadcrumb"><Link to="/">Home</Link><ChevronRight aria-hidden="true"/><Link to="/collections">Collections</Link>{category&&categoryId&&<><ChevronRight aria-hidden="true"/><Link to={`/collections?category=${encodeURIComponent(categoryId)}`}>{category}</Link></>}<ChevronRight aria-hidden="true"/><span aria-current="page">{p.name}</span></nav>
   <div className="gallery">
    <div className="main-image" onTouchStart={event=>{touchStart.current=event.touches[0]?.clientX??null}} onTouchEnd={event=>{if(touchStart.current===null||images.length<2)return;const end=event.changedTouches[0]?.clientX??touchStart.current;const difference=touchStart.current-end;if(Math.abs(difference)>45)setMain(value=>difference>0?Math.min(images.length-1,value+1):Math.max(0,value-1));touchStart.current=null}}>
-    {images[main]?<img src={images[main].url} alt={images[main].alt||p.name}/>:<div className="image-placeholder">Nila Collectionz</div>}
+    {images[main]?<img src={images[main].url} alt={productImageAlt(p,images[main].alt)} loading="eager" fetchPriority="high" decoding="async" width="1200" height="1500"/>:<div className="image-placeholder">Nila Collectionz</div>}
     {images[main]&&<button type="button" className="gallery-expand" aria-label="View image fullscreen" onClick={()=>setFullscreen(true)}><Maximize2 aria-hidden="true"/></button>}
    </div>
-   {images.length>1&&<div className="thumbs" aria-label="Product images">{images.map((img,i)=><button key={i} type="button" onClick={()=>setMain(i)} className={main===i?'active':''} aria-label={`Show product image ${i+1}`} aria-pressed={main===i}><img src={img.url} alt={img.alt||p.name}/></button>)}</div>}
+   {images.length>1&&<div className="thumbs" aria-label="Product images">{images.map((img,i)=><button key={i} type="button" onClick={()=>setMain(i)} className={main===i?'active':''} aria-label={`Show product image ${i+1}`} aria-pressed={main===i}><img src={img.url} alt={productImageAlt(p,img.alt)} loading="lazy" decoding="async" width="100" height="125"/></button>)}</div>}
   </div>
   <div className="product-detail">
    {category&&<p className="product-eyebrow">{category}</p>}
@@ -315,7 +321,7 @@ function ProductPage({products,onAdd}:{products:Product[];onAdd:(p:Product,quant
     <div className="secondary-actions"><Link className="button outline" to="/cart">Buy Now</Link><a className="whatsapp" href={whatsapp} target="_blank" rel="noreferrer"><MessageCircle size={17}/> Order via WhatsApp</a></div>
    </>:<button type="button" className="notify-me-button" onClick={()=>{setNotifyStatus('');setNotifyOpen(true)}}><Bell aria-hidden="true"/> Notify Me</button>}
   </div>
-  {fullscreen&&images[main]&&<div className="product-fullscreen-backdrop" role="dialog" aria-modal="true" aria-label="Fullscreen product image" onClick={()=>setFullscreen(false)}><button type="button" className="product-fullscreen-close" aria-label="Close fullscreen image" onClick={()=>setFullscreen(false)}><X aria-hidden="true"/></button><img src={images[main].url} alt={images[main].alt||p.name} onClick={event=>event.stopPropagation()} onDoubleClick={event=>event.currentTarget.classList.toggle('zoomed')}/></div>}
+  {fullscreen&&images[main]&&<div className="product-fullscreen-backdrop" role="dialog" aria-modal="true" aria-label="Fullscreen product image" onClick={()=>setFullscreen(false)}><button type="button" className="product-fullscreen-close" aria-label="Close fullscreen image" onClick={()=>setFullscreen(false)}><X aria-hidden="true"/></button><img src={images[main].url} alt={productImageAlt(p,images[main].alt)} onClick={event=>event.stopPropagation()} onDoubleClick={event=>event.currentTarget.classList.toggle('zoomed')}/></div>}
   {notifyOpen&&<div className="notify-modal-backdrop" role="presentation" onClick={()=>setNotifyOpen(false)}><form className="notify-modal" role="dialog" aria-modal="true" aria-labelledby="notify-modal-title" onSubmit={submitNotify} onClick={event=>event.stopPropagation()}>
    <button type="button" className="notify-modal-close" aria-label="Close notification form" onClick={()=>setNotifyOpen(false)}><X aria-hidden="true"/></button>
    <div className="notify-modal-product">{images[0]?.url&&<img src={images[0].url} alt={p.name}/>}<div><p>Back-in-stock notification</p><h2 id="notify-modal-title">{p.name}</h2></div></div>
@@ -389,7 +395,7 @@ function Cart({cart,setCart,onCheckout}:{cart:CartItem[];setCart:(x:CartItem[])=
  </main>
 }
 
-function OrderConfirmation({support}:{support:PolicySupportSettings}){const {orderId}=useParams();const [status,setStatus]=useState<'loading'|'confirmed'|'unauthorized'|'error'>(()=>{if(!orderId)return 'error';return sessionStorage.getItem(`nila-order-access:${orderId}`)?'loading':'unauthorized'});useEffect(()=>{if(!orderId)return;const fragmentAccess=new URLSearchParams(window.location.hash.replace(/^#/,'')).get('access')||'';if(fragmentAccess)sessionStorage.setItem(`nila-order-access:${orderId}`,fragmentAccess);const accessToken=sessionStorage.getItem(`nila-order-access:${orderId}`)||'';if(!accessToken)return;fetch(`/api/orders/${encodeURIComponent(orderId)}`,{headers:{'x-order-access-token':accessToken}}).then(async response=>{const data=await response.json().catch(()=>({}));if(response.status===401||response.status===403){setStatus('unauthorized');return}if(!response.ok){setStatus('error');return}setStatus(data?.orderStatus==='Cancelled'?'error':'confirmed')}).catch(()=>setStatus('error'))},[orderId]);const whatsappDigits=support.whatsappNumber.replace(/\D/g,'');return <SimplePage title={status==='confirmed'?'Order confirmed':status==='unauthorized'?'Order access required':status==='error'?'Unable to confirm order':'Confirming your order'}><p>{status==='loading'?'Please wait while we confirm your order.':status==='confirmed'?`Thank you. Your order ${orderId} has been received.`:status==='unauthorized'?'This order link requires the secure access from the original checkout.':'We could not confirm this order right now. Please contact support.'}</p>{status==='confirmed'&&<section className="order-unboxing-reminder"><h2>Please Remember</h2><p>Record a continuous unboxing video before opening your parcel. If you receive a damaged or incorrect product, contact our customer support team with your order ID and available evidence. A missing video alone does not remove applicable consumer rights.</p><div><Link to="/refund-and-cancellation-policy">View Refund &amp; Cancellation Policy</Link><Link to="/contact">Contact Customer Support</Link></div><div>{support.supportPhone&&<a href={`tel:${support.supportPhone.replace(/[^\d+]/g,'')}`}>{support.supportPhone}</a>}{support.contactEmail&&<a href={`mailto:${support.contactEmail}`}>{support.contactEmail}</a>}{whatsappDigits&&<a href={`https://wa.me/${whatsappDigits}`} target="_blank" rel="noopener noreferrer">WhatsApp Support</a>}</div></section>}</SimplePage>}
+function OrderConfirmation({support}:{support:PolicySupportSettings}){const {orderId}=useParams();const [displayNumber,setDisplayNumber]=useState('');const [status,setStatus]=useState<'loading'|'confirmed'|'unauthorized'|'error'>(()=>{if(!orderId)return 'error';return sessionStorage.getItem(`nila-order-access:${orderId}`)?'loading':'unauthorized'});useEffect(()=>{if(!orderId)return;const fragmentAccess=new URLSearchParams(window.location.hash.replace(/^#/,'')).get('access')||'';if(fragmentAccess)sessionStorage.setItem(`nila-order-access:${orderId}`,fragmentAccess);const accessToken=sessionStorage.getItem(`nila-order-access:${orderId}`)||'';if(!accessToken)return;fetch(`/api/orders/${encodeURIComponent(orderId)}`,{headers:{'x-order-access-token':accessToken}}).then(async response=>{const data=await response.json().catch(()=>({}));if(response.status===401||response.status===403){setStatus('unauthorized');return}if(!response.ok){setStatus('error');return}setDisplayNumber(getOrderDisplayNumber(data)||orderId);setStatus(data?.orderStatus==='Cancelled'?'error':'confirmed')}).catch(()=>setStatus('error'))},[orderId]);const whatsappDigits=support.whatsappNumber.replace(/\D/g,'');return <SimplePage title={status==='confirmed'?'Order confirmed':status==='unauthorized'?'Order access required':status==='error'?'Unable to confirm order':'Confirming your order'}><p>{status==='loading'?'Please wait while we confirm your order.':status==='confirmed'?`Thank you. Your order ${displayNumber||orderId} has been received.`:status==='unauthorized'?'This order link requires the secure access from the original checkout.':'We could not confirm this order right now. Please contact support.'}</p>{status==='confirmed'&&<section className="order-unboxing-reminder"><h2>Please Remember</h2><p>Record a continuous unboxing video before opening your parcel. If you receive a damaged or incorrect product, contact our customer support team with your order ID and available evidence. A missing video alone does not remove applicable consumer rights.</p><div><Link to="/refund-and-cancellation-policy">View Refund &amp; Cancellation Policy</Link><Link to="/contact">Contact Customer Support</Link></div><div>{support.supportPhone&&<a href={`tel:${support.supportPhone.replace(/[^\d+]/g,'')}`}>{support.supportPhone}</a>}{support.contactEmail&&<a href={`mailto:${support.contactEmail}`}>{support.contactEmail}</a>}{whatsappDigits&&<a href={`https://wa.me/${whatsappDigits}`} target="_blank" rel="noopener noreferrer">WhatsApp Support</a>}</div></section>}</SimplePage>}
 
 type DeliveryMethod='ST Courier'|'India Post'
 type ShippingQuote={pinCode:string;state:string;deliveryPartner:DeliveryMethod;totalSarees:number;totalWeightGrams:number;billedWeightKg:number;ratePerKgPaise:number;shippingChargePaise:number;totalPaise:number;quoteVersion:string}
@@ -474,6 +480,7 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
   setStatus('')
   if(confirmationKey===selectionKey)setConfirmationKey('')
   let orderId=''
+  let confirmationOrderNumber=''
   let reservationToken=''
   let accessToken=''
   let releaseStockReservation=true
@@ -500,10 +507,11 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
     throw new Error(order.error||'Unable to place order')
    }
    orderId=typeof order.orderId==='string'?order.orderId:''
+   confirmationOrderNumber=typeof order.displayOrderNumber==='string'&&order.displayOrderNumber?order.displayOrderNumber:orderId
    reservationToken=typeof order.reservationToken==='string'?order.reservationToken:''
    accessToken=typeof order.accessToken==='string'?order.accessToken:''
    if(!orderId||!reservationToken||!accessToken)throw new Error('The order reservation could not be confirmed. Please try again.')
-   sessionStorage.setItem(`nila-order-access:${orderId}`,accessToken)
+   sessionStorage.setItem(`nila-order-access:${confirmationOrderNumber}`,accessToken)
    const paymentResponse=await fetch('/api/payments/create-order',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({orderId,accessToken})})
    const payment=await paymentResponse.json().catch(()=>({}))
    if(!paymentResponse.ok||!payment.razorpayOrderId)throw new Error(payment.error||'Unable to start payment')
@@ -525,7 +533,7 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
      try{
       const verifyResponse=await fetch('/api/payments/verify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...response,accessToken})})
       const verification=await verifyResponse.json().catch(()=>({}))
-      if(verifyResponse.ok&&verification.success){localStorage.removeItem('nila-cart');navigate(`/order-confirmation/${orderId}`)}
+      if(verifyResponse.ok&&verification.success){localStorage.removeItem('nila-cart');navigate(`/order-confirmation/${encodeURIComponent(confirmationOrderNumber)}`)}
       else setStatus(verification.error||'Payment verification failed. Your payment is being checked.')
      }catch{setStatus('Payment verification could not be confirmed. Your payment is being checked.')}
      finally{finishPaymentModal()}
@@ -796,6 +804,7 @@ export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart
   return()=>{active=false;settingsRequest?.abort();window.removeEventListener('focus',refreshSettings);window.removeEventListener('nila:store-settings-updated',handleSettingsUpdated)}
  },[])
  useEffect(()=>{if(!cartNotice)return;const timer=window.setTimeout(()=>setCartNotice(''),2200);return()=>window.clearTimeout(timer)},[cartNotice])
+ useEffect(()=>{updateStorefrontSeo(location.pathname,location.search,products,supportSettings,productsStatus==='ready')},[location.pathname,location.search,products,supportSettings,productsStatus])
  const navigate=useNavigate();const closeSearch=useCallback(()=>setSearchOpen(false),[]);const add=(p:Product,q=1)=>setCart(old=>{const found=old.find(i=>i.product._id===p._id);const next=found?old.map(i=>i.product._id===p._id?{...i,quantity:Math.min(i.quantity+q,p.stockQuantity)}:i):[...old,{product:p,quantity:Math.min(q,p.stockQuantity)}];localStorage.setItem('nila-cart',JSON.stringify(next));setCartNotice(`${p.name} added to cart`);return next});
  useScrollReveal(location.pathname)
  const isAdmin=location.pathname.startsWith('/admin')
@@ -804,7 +813,7 @@ export default function App(){const [cart,setCart]=useState<CartItem[]>(readCart
   <ScrollToTop/>
   {!isAdmin&&<Header cartCount={cart.reduce((n,i)=>n+i.quantity,0)} searchOpen={searchOpen} onOpenSearch={()=>setSearchOpen(true)}/>}
   <AdminToastProvider>
-   <Routes><Route path="/" element={<Home products={products} onAdd={add} categoryImages={categoryImages}/>}/><Route path="/collections" element={<Collections products={products} onAdd={add} slides={bannerSlides} categoryImages={categoryImages}/>}/><Route path="/products/:slug" element={<ProductPage products={products} onAdd={(p,q)=>add(p,q)}/>}/><Route path="/about" element={<AboutPage/>}/><Route path="/contact" element={<ContactPage support={supportSettings}/>}/><Route path="/privacy-policy" element={<PolicyPage/>}/><Route path="/terms-and-conditions" element={<PolicyPage/>}/><Route path="/refund-and-cancellation-policy" element={<PolicyPage/>}/><Route path="/shipping-and-delivery-policy" element={<PolicyPage/>}/><Route path="/cart" element={<Cart cart={cart} setCart={setCart} onCheckout={()=>navigate('/checkout')}/>}/><Route path="/checkout" element={<Checkout cart={cart} support={supportSettings}/>}/><Route path="/order-confirmation/:orderId" element={<OrderConfirmation support={supportSettings}/>}/><Route path="/admin/*" element={<Admin/>}/></Routes>
+   <Routes><Route path="/" element={<Home products={products} onAdd={add} categoryImages={categoryImages}/>}/><Route path="/collections" element={<Collections products={products} onAdd={add} slides={bannerSlides} categoryImages={categoryImages}/>}/><Route path="/products/:slug" element={<ProductPage products={products} onAdd={(p,q)=>add(p,q)} loading={productsStatus==='loading'}/>}/><Route path="/about" element={<AboutPage/>}/><Route path="/contact" element={<ContactPage support={supportSettings}/>}/><Route path="/privacy-policy" element={<PolicyPage/>}/><Route path="/terms-and-conditions" element={<PolicyPage/>}/><Route path="/refund-and-cancellation-policy" element={<PolicyPage/>}/><Route path="/shipping-and-delivery-policy" element={<PolicyPage/>}/><Route path="/cart" element={<Cart cart={cart} setCart={setCart} onCheckout={()=>navigate('/checkout')}/>}/><Route path="/checkout" element={<Checkout cart={cart} support={supportSettings}/>}/><Route path="/order-confirmation/:orderId" element={<OrderConfirmation support={supportSettings}/>}/><Route path="/admin/*" element={<Admin/>}/></Routes>
   </AdminToastProvider>
   {searchOpen&&!isAdmin&&<GlobalSearch products={products} productsStatus={productsStatus} onClose={closeSearch}/>}
   {cartNotice&&!isAdmin&&<div className="cart-toast" role="status" aria-live="polite"><span>✓</span>{cartNotice}</div>}
