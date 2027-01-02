@@ -8,7 +8,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { NavLink } from 'react-router-dom'
 import { strToU8, zipSync } from 'fflate'
 import { DEFAULT_BANNER_SLIDES, type BannerSlide } from './banner-slides'
-import { COLLECTION_CATEGORIES, normalizeCategoryImages, type CategoryImage } from './collection-categories'
+import { COLLECTION_CATEGORIES, normalizeCategoryImages, productMatchesCategory, type CategoryImage } from './collection-categories'
 import { sanitizeCsvValue } from './csv'
 import CheckoutShippingSettings from './CheckoutShippingSettings'
 import ShippingLabelsManager from './ShippingLabelsManager'
@@ -514,7 +514,8 @@ function Products(){
  const visible=items.filter(product=>{
   const term=`${product.name} ${product.sku}`.toLowerCase()
   const matchesSearch=term.includes(search.toLowerCase())
-  const matchesCategory=category==='all'||product.category===category
+  const selectedCategory=categoryOptions.find(option=>option.id===category)
+  const matchesCategory=category==='all'||Boolean(selectedCategory&&productMatchesCategory(product,selectedCategory))
   const quantity=Number(product.stockQuantity)||0
   const matchesStock=stock==='all'
    ||(stock==='published'&&product.isActive===true)

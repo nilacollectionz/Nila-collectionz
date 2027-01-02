@@ -16,6 +16,30 @@ export type CategoryImage = {
   imageKey?: string
 }
 
+type ProductCategoryFields = {
+  category?: unknown
+  name?: unknown
+  slug?: unknown
+  description?: unknown
+  fabricDetails?: unknown
+}
+
+export function productMatchesCategory(product: ProductCategoryFields, category: { id: string; title?: string }): boolean {
+  const productCategory = typeof product.category === 'string' ? product.category.trim().toLocaleLowerCase() : ''
+  if (productCategory && productCategory === category.id.trim().toLocaleLowerCase()) return true
+
+  const title = category.title?.trim().toLocaleLowerCase()
+  if (!title) return false
+  const searchableText = [product.name, product.slug, product.description, product.fabricDetails]
+    .filter((value): value is string => typeof value === 'string')
+    .join(' ')
+    .toLocaleLowerCase()
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+
+  return searchableText.includes(title.replace(/[-_]+/g, ' ').replace(/\s+/g, ' '))
+}
+
 export function normalizeCategoryImages(value: unknown): CategoryImage[] {
   const configured = Array.isArray(value)
   const entries = configured
