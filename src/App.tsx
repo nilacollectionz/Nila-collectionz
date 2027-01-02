@@ -15,10 +15,12 @@ import { useAdminToasts } from './useAdminToasts'
 import PolicyPage from './PolicyPage'
 import { DEFAULT_POLICY_SUPPORT, POLICY_IDS, POLICY_VERSION, type PolicySupportSettings } from './policy-content'
 import { ProductDescription } from './ProductDescription'
+import { ProductImage } from './ProductImage'
+import { getProductImageSrcSet, type ProductImageVariant } from './product-images'
 import { getOrderDisplayNumber } from './order-numbers'
 import { updateStorefrontSeo } from './seo'
 
-export type Product = { _id:string; name:string; slug:string; sku:string; description:string; price:number; originalPrice?:number; stockQuantity:number; color?:string; category?:string; fabricDetails?:string; careInstructions?:string; images:{url:string;alt:string;isMain:boolean;position:number}[]; isFeatured:boolean; isActive:boolean; createdAt:string }
+export type Product = { _id:string; name:string; slug:string; sku:string; description:string; price:number; originalPrice?:number; stockQuantity:number; color?:string; category?:string; fabricDetails?:string; careInstructions?:string; images:{url:string;alt:string;isMain:boolean;position:number;variants?:ProductImageVariant[]}[]; isFeatured:boolean; isActive:boolean; createdAt:string }
 export type CartItem = { product:Product; quantity:number }
 
 const STORE_WHATSAPP_URL='https://wa.me/916379582789?text=Hi%20Nila%20Collectionz!%20I%20would%20like%20to%20know%20more%20about%20your%20saree%20collections.'
@@ -121,7 +123,7 @@ function Footer({support}:{support:PolicySupportSettings}){
 }
 
 function ProductCard({p,onAdd,priority=false}:{p:Product;onAdd:(p:Product,quantity?:number)=>void;priority?:boolean}){const image=[...(p.images||[])].sort((a,b)=>a.position-b.position)[0]
- return <article className="product-card"><Link to={`/products/${p.slug}`} className="product-image">{image?.url?<img src={image.url} alt={productImageAlt(p,image.alt)} loading={priority?'eager':'lazy'} fetchPriority={priority?'high':'auto'} decoding="async" width="600" height="800"/>:<div className="image-placeholder">Nila Collectionz</div>}</Link><div className="product-info"><h3><Link to={`/products/${p.slug}`}>{p.name}</Link></h3><p className="price">{formatINR(p.price)} {p.originalPrice&&p.originalPrice>p.price&&<del>{formatINR(p.originalPrice)}</del>}</p><button type="button" className="product-card-cart-button" disabled={!p.stockQuantity} onClick={()=>onAdd(p)}>{p.stockQuantity&&<ShoppingBag aria-hidden="true"/>}<span>{p.stockQuantity?'Add to Cart':'Sold Out'}</span></button></div></article>}
+ return <article className="product-card"><Link to={`/products/${p.slug}`} className="product-image">{image?.url?<ProductImage src={image.url} srcSet={getProductImageSrcSet(image.variants)} sizes="(max-width: 700px) 50vw, (max-width: 1100px) 33vw, 25vw" alt={productImageAlt(p,image.alt)} loading={priority?'eager':'lazy'} fetchPriority={priority?'high':'auto'} width="600" height="800"/>:<div className="image-placeholder">Nila Collectionz</div>}</Link><div className="product-info"><h3><Link to={`/products/${p.slug}`}>{p.name}</Link></h3><p className="price">{formatINR(p.price)} {p.originalPrice&&p.originalPrice>p.price&&<del>{formatINR(p.originalPrice)}</del>}</p><button type="button" className="product-card-cart-button" disabled={!p.stockQuantity} onClick={()=>onAdd(p)}>{p.stockQuantity&&<ShoppingBag aria-hidden="true"/>}<span>{p.stockQuantity?'Add to Cart':'Sold Out'}</span></button></div></article>}
 
 function EmptyState({title='A beautiful collection is coming soon',text='Our next edit is being prepared. Please visit again shortly.'}:{title?:string;text?:string}){return <div className="empty"><div>NC</div><h2>{title}</h2><p>{text}</p><Link className="button" to="/collections">Explore Collections</Link></div>}
 
@@ -280,10 +282,10 @@ function ProductPage({products,onAdd,loading}:{products:Product[];onAdd:(p:Produ
   <nav className="product-breadcrumb" aria-label="Breadcrumb"><Link to="/">Home</Link><ChevronRight aria-hidden="true"/><Link to="/collections">Collections</Link>{category&&categoryId&&<><ChevronRight aria-hidden="true"/><Link to={`/collections?category=${encodeURIComponent(categoryId)}`}>{category}</Link></>}<ChevronRight aria-hidden="true"/><span aria-current="page">{p.name}</span></nav>
   <div className="gallery">
    <div className="main-image" onTouchStart={event=>{touchStart.current=event.touches[0]?.clientX??null}} onTouchEnd={event=>{if(touchStart.current===null||images.length<2)return;const end=event.changedTouches[0]?.clientX??touchStart.current;const difference=touchStart.current-end;if(Math.abs(difference)>45)setMain(value=>difference>0?Math.min(images.length-1,value+1):Math.max(0,value-1));touchStart.current=null}}>
-    {images[main]?<img src={images[main].url} alt={productImageAlt(p,images[main].alt)} loading="eager" fetchPriority="high" decoding="async" width="1200" height="1500"/>:<div className="image-placeholder">Nila Collectionz</div>}
+    {images[main]?<ProductImage src={images[main].url} srcSet={getProductImageSrcSet(images[main].variants)} sizes="(max-width: 900px) 100vw, 55vw" alt={productImageAlt(p,images[main].alt)} loading="eager" fetchPriority="high" width="1200" height="1500"/>:<div className="image-placeholder">Nila Collectionz</div>}
     {images[main]&&<button type="button" className="gallery-expand" aria-label="View image fullscreen" onClick={()=>setFullscreen(true)}><Maximize2 aria-hidden="true"/></button>}
    </div>
-   {images.length>1&&<div className="thumbs" aria-label="Product images">{images.map((img,i)=><button key={i} type="button" onClick={()=>setMain(i)} className={main===i?'active':''} aria-label={`Show product image ${i+1}`} aria-pressed={main===i}><img src={img.url} alt={productImageAlt(p,img.alt)} loading="lazy" decoding="async" width="100" height="125"/></button>)}</div>}
+   {images.length>1&&<div className="thumbs" aria-label="Product images">{images.map((img,i)=><button key={i} type="button" onClick={()=>setMain(i)} className={main===i?'active':''} aria-label={`Show product image ${i+1}`} aria-pressed={main===i}><ProductImage src={img.url} srcSet={getProductImageSrcSet(img.variants)} sizes="76px" alt={productImageAlt(p,img.alt)} loading="lazy" width="100" height="125"/></button>)}</div>}
   </div>
   <div className="product-detail">
    {category&&<p className="product-eyebrow">{category}</p>}
@@ -298,10 +300,10 @@ function ProductPage({products,onAdd,loading}:{products:Product[];onAdd:(p:Produ
     <div className="secondary-actions"><Link className="button outline" to="/cart">Buy Now</Link><a className="whatsapp" href={whatsapp} target="_blank" rel="noreferrer"><MessageCircle size={17}/> Order via WhatsApp</a></div>
    </>:<button type="button" className="notify-me-button" onClick={()=>{setNotifyStatus('');setNotifyOpen(true)}}><Bell aria-hidden="true"/> Notify Me</button>}
   </div>
-  {fullscreen&&images[main]&&<div className="product-fullscreen-backdrop" role="dialog" aria-modal="true" aria-label="Fullscreen product image" onClick={()=>setFullscreen(false)}><button type="button" className="product-fullscreen-close" aria-label="Close fullscreen image" onClick={()=>setFullscreen(false)}><X aria-hidden="true"/></button><img src={images[main].url} alt={productImageAlt(p,images[main].alt)} onClick={event=>event.stopPropagation()} onDoubleClick={event=>event.currentTarget.classList.toggle('zoomed')}/></div>}
+  {fullscreen&&images[main]&&<div className="product-fullscreen-backdrop" role="dialog" aria-modal="true" aria-label="Fullscreen product image" onClick={()=>setFullscreen(false)}><button type="button" className="product-fullscreen-close" aria-label="Close fullscreen image" onClick={()=>setFullscreen(false)}><X aria-hidden="true"/></button><ProductImage src={images[main].url} alt={productImageAlt(p,images[main].alt)} onClick={event=>event.stopPropagation()} onDoubleClick={event=>event.currentTarget.classList.toggle('zoomed')}/></div>}
   {notifyOpen&&<div className="notify-modal-backdrop" role="presentation" onClick={()=>setNotifyOpen(false)}><form className="notify-modal" role="dialog" aria-modal="true" aria-labelledby="notify-modal-title" onSubmit={submitNotify} onClick={event=>event.stopPropagation()}>
    <button type="button" className="notify-modal-close" aria-label="Close notification form" onClick={()=>setNotifyOpen(false)}><X aria-hidden="true"/></button>
-   <div className="notify-modal-product">{images[0]?.url&&<img src={images[0].url} alt={p.name}/>}<div><p>Back-in-stock notification</p><h2 id="notify-modal-title">{p.name}</h2></div></div>
+   <div className="notify-modal-product">{images[0]?.url&&<ProductImage src={images[0].url} srcSet={getProductImageSrcSet(images[0].variants)} sizes="64px" alt={p.name}/>}<div><p>Back-in-stock notification</p><h2 id="notify-modal-title">{p.name}</h2></div></div>
    <p className="notify-modal-message">Get notified when this saree is back in stock.</p>
    <label htmlFor="notify-email">Email address</label>
    <input id="notify-email" type="email" required value={notifyEmail} onChange={event=>setNotifyEmail(event.target.value)} placeholder="you@example.com"/>
@@ -329,10 +331,10 @@ function Cart({cart,setCart,onCheckout}:{cart:CartItem[];setCart:(x:CartItem[])=
    <section className="cart-list" aria-label="Shopping cart items">
     <div className="cart-items">{cart.map(item=>{
      const product=item.product
-     const image=product.images?.find(entry=>entry.url)?.url
+     const image=product.images?.find(entry=>entry.url)
      const lineTotal=product.price*item.quantity
      return <article className="cart-item" key={product._id}>
-      <Link className="cart-product-image" to={`/products/${product.slug}`}>{image?<img src={image} alt={product.name}/>:<span aria-label="Product image unavailable">NC</span>}</Link>
+      <Link className="cart-product-image" to={`/products/${product.slug}`}>{image?<ProductImage src={image.url} srcSet={getProductImageSrcSet(image.variants)} sizes="(max-width: 640px) 82px, 124px" alt={product.name}/>:<span aria-label="Product image unavailable">NC</span>}</Link>
       <div className="cart-item-details">
        <div className="cart-item-title-row"><div><p className="cart-item-eyebrow">{product.fabricDetails||'Cotton Saree'}</p><h3><Link to={`/products/${product.slug}`}>{product.name}</Link></h3></div><button className="cart-remove" type="button" aria-label={`Remove ${product.name} from cart`} onClick={()=>setCart(cart.filter(entry=>entry.product._id!==product._id))}><Trash2/></button></div>
        <div className="cart-product-meta">{product.color&&<span>Colour: {product.color}</span>}<span className={product.stockQuantity>0?'cart-availability':'cart-availability unavailable'}>{product.stockQuantity>0?'Available':'Out of Stock'}</span></div>
@@ -613,10 +615,10 @@ function Checkout({cart,support}:{cart:CartItem[];support:PolicySupportSettings}
     <p className="checkout-summary-eyebrow">YOUR ORDER</p>
     <h2>Order Summary</h2>
     <div className="checkout-products">{cart.map(item=>{
-     const image=item.product.images?.find(entry=>entry.url)?.url
+     const image=item.product.images?.find(entry=>entry.url)
      const currentTotal=item.product.price*item.quantity
      const originalTotal=Math.max(item.product.price,item.product.originalPrice??item.product.price)*item.quantity
-     return <div className="checkout-product" key={item.product._id}>{image?<img src={image} alt={item.product.name}/>:<span>NC</span>}<div><strong>{item.product.name}</strong><small>Qty: <span className="checkout-number">{item.quantity}</span></small></div><b className={originalTotal>currentTotal?'has-discount':''}>{originalTotal>currentTotal&&<del><span className="checkout-number">{formatINR(originalTotal)}</span></del>}<span className="checkout-number">{formatINR(currentTotal)}</span></b></div>
+     return <div className="checkout-product" key={item.product._id}>{image?<ProductImage src={image.url} srcSet={getProductImageSrcSet(image.variants)} sizes="48px" alt={item.product.name}/>:<span>NC</span>}<div><strong>{item.product.name}</strong><small>Qty: <span className="checkout-number">{item.quantity}</span></small></div><b className={originalTotal>currentTotal?'has-discount':''}>{originalTotal>currentTotal&&<del><span className="checkout-number">{formatINR(originalTotal)}</span></del>}<span className="checkout-number">{formatINR(currentTotal)}</span></b></div>
     })}</div>
     <div className="checkout-totals">
      <p><span>Subtotal</span><b><span className="checkout-number">{formatINR(subtotal)}</span></b></p>

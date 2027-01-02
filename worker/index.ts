@@ -1379,14 +1379,83 @@ app.delete('/api/admin/products/:id',async c=>{
  if(!product)return error(c,'Product not found',404)
  const orders=await db(c.env,'find',['orders',{}])
  if(orders.some((order:any)=>order.stockReserved&&order.items?.some((item:any)=>item.productId===id)))return error(c,'This product has an active checkout reservation and cannot be deleted yet.',409)
- if(product.images)for(const img of product.images||[])if(img?.key)await c.env.PRODUCT_IMAGES.delete(img.key)
+ if(product.images){
+  const imageKeys=new Set<string>()
+  for(const image of product.images){
+   if(typeof image?.key==='string')imageKeys.add(image.key)
+   if(Array.isArray(image?.variants))for(const variant of image.variants)if(typeof variant?.key==='string')imageKeys.add(variant.key)
+  }
+  for(const key of imageKeys)await c.env.PRODUCT_IMAGES.delete(key)
+ }
  await db(c.env,'deleteOne',['products',{_id:id}])
  return ok(c,{success:true})
 })
 
-app.post('/api/admin/upload',async c=>{const form=await c.req.formData();const file=form.get('file') as File;if(!file)return error(c,'No file supplied');if(file.size>10*1024*1024)return error(c,'Image exceeds 10 MB',413);if(!['image/jpeg','image/png','image/webp'].includes(file.type))return error(c,'Unsupported image type',415);const bytes=new Uint8Array(await file.arrayBuffer());const magic=[...bytes.slice(0,12)];const jpeg=magic[0]===255&&magic[1]===216;const png=magic.slice(0,8).join(',')==='137,80,78,71,13,10,26,10';const webp=String.fromCharCode(...magic.slice(0,4))==='RIFF'&&String.fromCharCode(...magic.slice(8,12))==='WEBP';if(!jpeg&&!png&&!webp)return error(c,'Invalid image file',415);const ext=file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg';const key=`products/${crypto.randomUUID()}.${ext}`;await c.env.PRODUCT_IMAGES.put(key,bytes,{httpMetadata:{contentType:file.type}});const configuredBase=c.env.R2_PUBLIC_URL&&c.env.R2_PUBLIC_URL.includes('images.example.com')?'':c.env.R2_PUBLIC_URL.replace(/\/$/,'');const url=configuredBase?`${configuredBase}/${key}`:`/api/images/${key}`;return ok(c,{key,url,alt:file.name,isMain:false,position:0},201)})
+app.post('/api/admin/upload',async c=>{
+ const form=await c.req.formData()
+ const file=form.get('file')
+ if(!(file instanceof File))return error(c,'No file supplied')
+ const uploads:{file:File;width?:number}[]=[{file}]
+ const variantWidths=[160,480,800,1200]
+ for(const width of variantWidths){
+  const field=`variant_${width}`
+  const variants=form.getAll(field)
+  if(variants.length>1)return error(c,'Duplicate responsive image variant')
+  const variant=variants[0]
+  if(variant===undefined)continue
+  if(!(variant instanceof File))return error(c,'Invalid responsive image upload')
+  if(variant.type!=='image/webp')return error(c,'Responsive variants must be WebP images',415)
+  uploads.push({file:variant,width})
+ }
+ if(uploads.some(upload=>upload.file.size>10*1024*1024))return error(c,'Image exceeds 10 MB',413)
+ for(const upload of uploads){
+  const {file}=upload
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type))return error(c,'Unsupported image type',415)
+  const magic=new Uint8Array(await file.slice(0,12).arrayBuffer())
+  const jpeg=magic[0]===255&&magic[1]===216
+  const png=magic.slice(0,8).join(',')==='137,80,78,71,13,10,26,10'
+  const webp=String.fromCharCode(...magic.slice(0,4))==='RIFF'&&String.fromCharCode(...magic.slice(8,12))==='WEBP'
+  const validType=file.type==='image/jpeg'&&jpeg||file.type==='image/png'&&png||file.type==='image/webp'&&webp
+  if(!validType)return error(c,'Invalid image file',415)
+ }
+ const configuredBase=c.env.R2_PUBLIC_URL&&c.env.R2_PUBLIC_URL.includes('images.example.com')?'':c.env.R2_PUBLIC_URL.replace(/\/$/,'')
+ const makeUrl=(key:string)=>configuredBase?`${configuredBase}/${key}`:`/api/images/${key}`
+ const storedKeys:string[]=[]
+ const uploadedVariants:{key:string;url:string;width:number}[]=[]
+ let original:{key:string;url:string}|undefined
+ try{
+  for(const upload of uploads){
+   const {file,width}=upload
+   const ext=file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg'
+   const key=`products/${crypto.randomUUID()}.${ext}`
+   const bytes=new Uint8Array(await file.arrayBuffer())
+   await c.env.PRODUCT_IMAGES.put(key,bytes,{httpMetadata:{contentType:file.type}})
+   storedKeys.push(key)
+   if(!await c.env.PRODUCT_IMAGES.head(key))throw new Error(`R2 image verification failed for ${key}`)
+   const url=makeUrl(key)
+   if(width)uploadedVariants.push({key,url,width})
+   else original={key,url}
+  }
+ }catch(error){
+  const cleanup=await Promise.allSettled(storedKeys.map(key=>c.env.PRODUCT_IMAGES.delete(key)))
+  cleanup.forEach(result=>{if(result.status==='rejected')console.error('Failed to remove an unverified image upload',result.reason)})
+  throw error
+ }
+ if(!original)return error(c,'Original image upload is missing',500)
+ return ok(c,{...original,alt:file.name,isMain:false,position:0,variants:uploadedVariants},201)
+})
 app.delete('/api/admin/images/*',async c=>{const key=new URL(c.req.url).pathname.replace(/^\/api\/admin\/images\//,'');await c.env.PRODUCT_IMAGES.delete(key);return ok(c,{success:true})})
-app.get('/api/images/*',async c=>{const key=new URL(c.req.url).pathname.replace(/^\/api\/images\//,'');const object=await c.env.PRODUCT_IMAGES.get(key);if(!object)return error(c,'Image not found',404);const headers=new Headers();object.writeHttpMetadata(headers);headers.set('Cache-Control','public,max-age=31536000,immutable');return new Response(object.body,{headers})})
+app.get('/api/images/*',async c=>{
+ const key=new URL(c.req.url).pathname.replace(/^\/api\/images\//,'')
+ const object=await c.env.PRODUCT_IMAGES.get(key)
+ if(!object)return error(c,'Image not found',404)
+ const headers=new Headers()
+ object.writeHttpMetadata(headers)
+ headers.set('Cache-Control','public,max-age=31536000,immutable')
+ headers.set('CDN-Cache-Control','public,max-age=31536000,immutable')
+ headers.set('X-Content-Type-Options','nosniff')
+ return new Response(object.body,{headers})
+})
 
 app.get('/api/admin/orders',async c=>ok(c,await db(c.env,'find',['orders',{}])))
 const adminOrderFilter=(id:string)=>({$or:[{orderNumber:id},{displayOrderNumber:id},{_id:id}]})

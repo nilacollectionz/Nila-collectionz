@@ -18,6 +18,9 @@ import { ProductDescriptionEditor } from './ProductDescription'
 import { getOrderDisplayNumber } from './order-numbers'
 import { AdminFilterDatePicker, AdminFilterDropdown } from './AdminFilterControls'
 import { getDateKeyInIst } from './date-filter-utils'
+import { ProductImage } from './ProductImage'
+import { getProductImageSrcSet, type ProductImageVariant } from './product-images'
+import { createResponsiveProductImageVariants } from './optimize-product-image'
 import './admin-products.css'
 import './admin-overview.css'
 import './orders-redesign.css'
@@ -48,8 +51,24 @@ const safeAdminDestination=(value:string|null|undefined)=>{
  }catch{return'/admin'}
 }
 async function adminFetch(input:RequestInfo|URL,init?:RequestInit){const response=await fetch(input,init);if(response.status===401||response.status===403)window.dispatchEvent(new Event(ADMIN_UNAUTHORIZED_EVENT));return response}
-type UploadedAdminImage={key:string;url:string;alt?:string}
-async function uploadAdminImage(file:File):Promise<UploadedAdminImage>{const form=new FormData();form.append('file',file);const response=await adminFetch('/api/admin/upload',{method:'POST',body:form});const data=await response.json().catch(()=>null) as {key?:unknown;url?:unknown;alt?:unknown;error?:unknown}|null;if(!response.ok||!data||typeof data.key!=='string'||typeof data.url!=='string')throw new Error(typeof data?.error==='string'?data.error:'Unable to upload image');return{key:data.key,url:data.url,alt:typeof data.alt==='string'?data.alt:file.name}}
+type UploadedAdminImage={key:string;url:string;alt?:string;variants?:ProductImageVariant[]}
+async function uploadAdminImage(file:File,optimizeProductImage=false):Promise<UploadedAdminImage>{
+ const form=new FormData()
+ form.append('file',file)
+ if(optimizeProductImage){
+  const variants=await createResponsiveProductImageVariants(file)
+  variants.forEach(variant=>form.append(`variant_${variant.width}`,variant.file,variant.file.name))
+ }
+ const response=await adminFetch('/api/admin/upload',{method:'POST',body:form})
+ const data=await response.json().catch(()=>null) as {key?:unknown;url?:unknown;alt?:unknown;variants?:unknown;error?:unknown}|null
+ if(!response.ok||!data||typeof data.key!=='string'||typeof data.url!=='string')throw new Error(typeof data?.error==='string'?data.error:'Unable to upload image')
+ const variants=Array.isArray(data.variants)?data.variants.flatMap((variant:unknown)=>{
+  if(typeof variant!=='object'||variant===null)return[]
+  const value=variant as Record<string,unknown>
+  return typeof value.key==='string'&&typeof value.url==='string'&&Number.isSafeInteger(value.width)?[{key:value.key,url:value.url,width:Number(value.width)}]:[]
+ }):[]
+ return{key:data.key,url:data.url,alt:typeof data.alt==='string'?data.alt:file.name,variants}
+}
 type CarouselProductOption={_id:string;name:string;slug:string;sku:string;price:number;category?:string;fabricDetails?:string;images:{url:string;alt?:string}[]}
 function parseCarouselProducts(value:unknown):CarouselProductOption[]{
  if(!Array.isArray(value))throw new Error('The published product list is invalid.')
@@ -546,7 +565,7 @@ function Products(){
   {error&&<div className="admin-error"><span>{error}</span><button type="button" onClick={load}>Try again</button></div>}
   <section className="products-table-card"><div className="product-table-scroll"><div className="product-table-head"><span>Product</span><span>Price</span><span>Stock</span><span>Status</span><span>Actions</span></div>
    {loading?<div className="products-loading"><span/><p>Loading products…</p></div>:visible.length?visible.map(product=><article className="product-table-row" key={product._id}>
-    <div className="admin-product-name">{product.images?.[0]?.url?<img src={product.images[0].url} alt={product.name} loading="lazy"/>:<span className="admin-product-placeholder">NC</span>}<div><strong>{product.name}</strong><small>{categoryName(product)} · {product.sku}</small></div></div>
+    <div className="admin-product-name">{product.images?.[0]?.url?<ProductImage src={product.images[0].url} srcSet={getProductImageSrcSet(product.images[0].variants)} sizes="(max-width: 767px) 52px, 56px" alt={product.name} loading="lazy"/>:<span className="admin-product-placeholder">NC</span>}<div><strong>{product.name}</strong><small>{categoryName(product)} · {product.sku}</small></div></div>
     <span className="admin-product-price">{formatINR(product.price)}</span>
     <div className={product.stockQuantity<=5?'admin-stock low':'admin-stock'}><strong>{product.stockQuantity}</strong><span>{product.stockQuantity===1?'piece':'pieces'}</span></div>
     <span><b className={product.isActive?'product-status active':'product-status draft'}>{product.isActive?'Published':'Draft'}</b></span>
@@ -726,7 +745,7 @@ function ProductForm(){
    if(!(element instanceof HTMLInputElement||element instanceof HTMLSelectElement||element instanceof HTMLTextAreaElement)||!element.name||element.type==='file'||element.closest('.edit-stock-management'))return[]
    return[[element.name,element instanceof HTMLInputElement&&element.type==='checkbox'?element.checked:element.value]]
   })
-  return JSON.stringify({fields,images:images.map(({key,url,alt,position,isMain})=>({key,url,alt,position,isMain}))})
+  return JSON.stringify({fields,images:images.map(({key,url,alt,position,isMain,variants})=>({key,url,alt,position,isMain,variants}))})
  },[images])
  const requestClose=useCallback(()=>{
   if(saving||uploading)return
@@ -844,7 +863,7 @@ function ProductForm(){
    for(let index=0;index<pending.length;index++){
     const image=pending[index]
     try{
-     const uploaded=await uploadAdminImage(image.file)
+     const uploaded=await uploadAdminImage(image.file,true)
      setImages(old=>old.map(current=>current.uploadId===image.id?{...uploaded,position:image.position,isMain:image.isMain}:current))
     }catch(error){
      const remaining=pending.slice(index)
@@ -892,10 +911,10 @@ function ProductForm(){
       <div className="uploader product-image-uploader" onDrop={event=>{event.preventDefault();void upload(Array.from(event.dataTransfer.files))}} onDragOver={event=>event.preventDefault()}>
        {id?<div className="image-preview-grid edit-product-image-grid">
         <label className="upload-dropzone product-upload-dropzone edit-image-upload-tile"><CloudUpload aria-hidden="true"/><strong>{uploading?'Uploading…':'Upload Images'}</strong><span>Drag &amp; drop or <b>browse</b></span><input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={uploading} onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';void upload(files)}}/></label>
-        {images.map((img,i)=><article key={img.uploadId||img.key||i}><div className="product-image-preview"><img src={img.url} alt={img.alt||product?.name||''}/>{(img.isMain||i===0)&&<span className="product-primary-image">Primary</span>}{img.uploadId&&<small role="status">Uploading…</small>}<button type="button" className="product-image-delete" aria-label={`Remove image ${i+1}`} title="Remove image" disabled={uploading} onClick={()=>removeImage(i)}><Trash2 aria-hidden="true"/></button></div><input value={img.alt||''} aria-label={`Image ${i+1} alt text`} onChange={event=>setImages(old=>old.map((image,n)=>n===i?{...image,alt:event.target.value}:image))}/></article>)}
+        {images.map((img,i)=><article key={img.uploadId||img.key||i}><div className="product-image-preview"><ProductImage src={img.url} srcSet={getProductImageSrcSet(img.variants)} sizes="(max-width: 700px) 30vw, 160px" alt={img.alt||product?.name||''}/>{(img.isMain||i===0)&&<span className="product-primary-image">Primary</span>}{img.uploadId&&<small role="status">Uploading…</small>}<button type="button" className="product-image-delete" aria-label={`Remove image ${i+1}`} title="Remove image" disabled={uploading} onClick={()=>removeImage(i)}><Trash2 aria-hidden="true"/></button></div><input value={img.alt||''} aria-label={`Image ${i+1} alt text`} onChange={event=>setImages(old=>old.map((image,n)=>n===i?{...image,alt:event.target.value}:image))}/></article>)}
        </div>:<>
         <label className="upload-dropzone product-upload-dropzone"><CloudUpload aria-hidden="true"/><strong>{uploading?'Uploading…':'Upload product images'}</strong><span>Drag and drop or <b>browse files</b></span><small>JPG, PNG or WebP <i>•</i> Up to 10 MB per image</small><input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={uploading} onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';void upload(files)}}/></label>
-        <div className="image-preview-grid">{images.map((img,i)=><article key={img.uploadId||img.key||i}><div className="product-image-preview"><img src={img.url} alt={img.alt||product?.name||''}/>{img.isMain&&<span className="product-primary-image">Primary</span>}{img.uploadId&&<small role="status">Uploading…</small>}</div><input value={img.alt||''} aria-label="Image alt text" onChange={event=>setImages(old=>old.map((image,n)=>n===i?{...image,alt:event.target.value}:image))}/><button type="button" disabled={uploading} onClick={()=>removeImage(i)}><Trash2 aria-hidden="true"/>Remove</button></article>)}</div>
+        <div className="image-preview-grid">{images.map((img,i)=><article key={img.uploadId||img.key||i}><div className="product-image-preview"><ProductImage src={img.url} srcSet={getProductImageSrcSet(img.variants)} sizes="(max-width: 700px) 30vw, 160px" alt={img.alt||product?.name||''}/>{img.isMain&&<span className="product-primary-image">Primary</span>}{img.uploadId&&<small role="status">Uploading…</small>}</div><input value={img.alt||''} aria-label="Image alt text" onChange={event=>setImages(old=>old.map((image,n)=>n===i?{...image,alt:event.target.value}:image))}/><button type="button" disabled={uploading} onClick={()=>removeImage(i)}><Trash2 aria-hidden="true"/>Remove</button></article>)}</div>
        </>}
       </div>
      </section>

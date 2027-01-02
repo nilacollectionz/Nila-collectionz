@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Search, X } from 'lucide-react'
 import type { Product } from './App'
+import { ProductImage } from './ProductImage'
+import { getProductImageSrcSet } from './product-images'
 import { getProductCategoryLabel, normalizeProductSearchQuery, productMatchesSearch } from './product-search'
 import './global-search.css'
 
@@ -62,7 +64,7 @@ export default function GlobalSearch({products,productsStatus,onClose}:Props){
      {results.map(product=>{
       const image=[...product.images].sort((a,b)=>a.position-b.position).find(item=>item.isMain)?.url||[...product.images].sort((a,b)=>a.position-b.position)[0]?.url
       return <li key={product._id}><Link to={`/products/${encodeURIComponent(product.slug)}`} className="global-search-result" onClick={closeSearch}>
-       {image?<img className="global-search-thumbnail" src={image} alt="" loading="lazy"/>:<span className="global-search-thumbnail is-empty" aria-hidden="true">NC</span>}
+       {image?<ProductImage className="global-search-thumbnail" src={image} srcSet={getProductImageSrcSet(product.images.find(item=>item.url===image)?.variants)} sizes="52px" alt="" loading="lazy"/>:<span className="global-search-thumbnail is-empty" aria-hidden="true">NC</span>}
        <span className="global-search-product-copy"><strong>{product.name}</strong><small>{getProductCategoryLabel(product.category)}</small></span>
        <span className="global-search-price">{formatPrice(product.price)}</span>
       </Link></li>
