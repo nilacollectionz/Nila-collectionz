@@ -16,28 +16,17 @@ export type CategoryImage = {
   imageKey?: string
 }
 
-type ProductCategoryFields = {
-  category?: unknown
-  name?: unknown
-  slug?: unknown
-  description?: unknown
-  fabricDetails?: unknown
+type ProductCategoryFields = { category?: unknown }
+
+export function getProductCategoryId(product: ProductCategoryFields): string | null {
+  if (typeof product.category !== 'string') return null
+  const categoryId = product.category.trim()
+  return categoryId || null
 }
 
-export function productMatchesCategory(product: ProductCategoryFields, category: { id: string; title?: string }): boolean {
-  const productCategory = typeof product.category === 'string' ? product.category.trim().toLocaleLowerCase() : ''
-  if (productCategory && productCategory === category.id.trim().toLocaleLowerCase()) return true
-
-  const title = category.title?.trim().toLocaleLowerCase()
-  if (!title) return false
-  const searchableText = [product.name, product.slug, product.description, product.fabricDetails]
-    .filter((value): value is string => typeof value === 'string')
-    .join(' ')
-    .toLocaleLowerCase()
-    .replace(/[-_]+/g, ' ')
-    .replace(/\s+/g, ' ')
-
-  return searchableText.includes(title.replace(/[-_]+/g, ' ').replace(/\s+/g, ' '))
+export function productMatchesCategory(product: ProductCategoryFields, category: { id: string }): boolean {
+  const productCategoryId = getProductCategoryId(product)
+  return productCategoryId !== null && productCategoryId.toLowerCase() === category.id.trim().toLowerCase()
 }
 
 export function normalizeCategoryImages(value: unknown): CategoryImage[] {

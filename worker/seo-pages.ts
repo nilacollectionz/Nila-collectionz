@@ -1,4 +1,4 @@
-import { COLLECTION_CATEGORIES } from '../src/collection-categories.js'
+import { COLLECTION_CATEGORIES, getProductCategoryId } from '../src/collection-categories.js'
 import { POLICY_DEFINITIONS } from '../src/policy-content.js'
 import type { PolicySupportSettings } from '../src/policy-content.js'
 import {
@@ -20,14 +20,7 @@ const socialLinks = [
 ]
 
 export function getSeoProductCategory(product: SeoProduct) {
- if (product.category && COLLECTION_CATEGORIES.some(category => category.id === product.category)) return product.category
- const text = `${product.name} ${product.slug} ${product.fabricDetails || ''}`.toLowerCase()
- if (/\b(kachi|kacchi)\b/.test(text)) return 'kachi-cotton'
- if (/\b(mul|mull)\b/.test(text)) return 'mul-cotton'
- if (/\b(sungadi|sungudi)\b/.test(text)) return 'sungadi-cotton'
- if (/\b(khadi|khaddar)\b/.test(text)) return 'khadi-cotton'
- if (/\btissue\b/.test(text)) return 'tissue'
- return product.category
+ return getProductCategoryId(product)
 }
 
 function organizationSchema(support: PolicySupportSettings) {

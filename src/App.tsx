@@ -2,7 +2,7 @@ import { Link, NavLink, Route, Routes, useNavigate, useParams, useLocation, useS
 import { ShoppingCart, Search, Home as HomeIcon, LayoutGrid, Info, Phone, Mail, MapPin, Trash2, LockKeyhole, MessageCircle, CreditCard, Truck, ArrowDownUp, ChevronDown, Check, X, ArrowRight, ShoppingBag, Bell, Minus, Plus, Maximize2, Shirt, Flower2, Leaf, ChevronRight, Video } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { DEFAULT_BANNER_SLIDES, type BannerSlide } from './banner-slides'
-import { COLLECTION_CATEGORIES, normalizeCategoryImages, type CategoryImage } from './collection-categories'
+import { COLLECTION_CATEGORIES, getProductCategoryId, normalizeCategoryImages, productMatchesCategory, type CategoryImage } from './collection-categories'
 import GlobalSearch from './GlobalSearch'
 import { isIndianState, isStCourierAvailableInState } from './indian-states'
 import { normalizeIndianMobile } from './indian-mobile'
@@ -155,22 +155,13 @@ function CollectionBannerSlider({slides,products}:{slides:BannerSlide[];products
  </section>
 }
 
-const getProductCategory=(product:Product):string|null=>{
- if(product.category&&COLLECTION_CATEGORIES.some(item=>item.id===product.category))return product.category
- const text=`${product.name} ${product.slug} ${product.fabricDetails||''}`.toLowerCase()
- if(/\b(kachi|kacchi)\b/.test(text))return 'kachi-cotton'
- if(/\b(mul|mull)\b/.test(text))return 'mul-cotton'
- if(/\b(sungadi|sungudi)\b/.test(text))return 'sungadi-cotton'
- if(/\b(khadi|khaddar)\b/.test(text))return 'khadi-cotton'
- if(/\btissue\b/.test(text))return 'tissue'
- return null
-}
+const getProductCategory=(product:Product):string|null=>getProductCategoryId(product)
 
 function DiscoverSection({products,categoryImages}:{products:Product[];categoryImages:CategoryImage[]}){
   const categories=categoryImages.map(savedCategory=>{
    const known=COLLECTION_CATEGORIES.find(item=>item.id===savedCategory.id)
    const category={id:savedCategory.id,title:savedCategory.title||known?.title||savedCategory.id}
-   const product=products.find(item=>item.isActive&&getProductCategory(item)===category.id&&item.images?.some(image=>image.url))
+   const product=products.find(item=>item.isActive&&productMatchesCategory(item,category)&&item.images?.some(image=>image.url))
    return {...category,image:savedCategory.image||product?.images.find(image=>image.url)?.url}
   })
  return <section className="discover" data-reveal>
@@ -196,8 +187,7 @@ function Collections({products,onAdd,slides,categoryImages}:{products:Product[];
  const [mobileFilter,setMobileFilter]=useState<'sort'|'category'|null>(null)
  const [searchParams,setSearchParams]=useSearchParams()
  const search=searchParams.get('search')||''
- const requestedCategory=searchParams.get('category')?.toLowerCase()
- const [selectedCategory,setSelectedCategory]=useState(requestedCategory||'all')
+ const selectedCategory=searchParams.get('category')?.trim().toLowerCase()||'all'
  const categoryOptions=useMemo(()=>{
   const options=categoryImages.map(item=>({id:item.id,title:item.title||COLLECTION_CATEGORIES.find(fixed=>fixed.id===item.id)?.title||item.id}))
   const seen=new Set(options.map(option=>option.id))
@@ -214,10 +204,6 @@ function Collections({products,onAdd,slides,categoryImages}:{products:Product[];
  const sortLabel=sort==='new'?'Newest':sort==='low'?'Low to High':'High to Low'
  const categoryLabel=selectedCategory==='all'?'All Categories':selectedCategoryData?.title||selectedCategory
  useEffect(()=>{
-  const nextCategory=requestedCategory||'all'
-  Promise.resolve().then(()=>setSelectedCategory(nextCategory))
- },[requestedCategory])
- useEffect(()=>{
   if(!mobileFilter)return
   const previousOverflow=document.body.style.overflow
   const closeOnEscape=(event:KeyboardEvent)=>{if(event.key==='Escape')setMobileFilter(null)}
@@ -227,16 +213,7 @@ function Collections({products,onAdd,slides,categoryImages}:{products:Product[];
  },[mobileFilter])
  const visible=useMemo(()=>{let x=products.filter(p=>{
   if(!p.isActive)return false
-  if(selectedCategory!=='all'){
-   const fixedCategory=COLLECTION_CATEGORIES.some(item=>item.id===selectedCategory)
-   if(fixedCategory){if(getProductCategory(p)!==selectedCategory)return false}
-   else{
-    if(p.category!==selectedCategory){
-     const haystack=`${p.name} ${p.sku} ${p.description} ${p.fabricDetails||''}`.toLowerCase()
-     if(!haystack.includes((selectedCategoryData?.title||selectedCategory).toLowerCase()))return false
-    }
-   }
-  }
+  if(selectedCategory!=='all'&&(!selectedCategoryData||!productMatchesCategory(p,selectedCategoryData)))return false
   if(!productMatchesSearch(p,search))return false
   return true
   });if(sort==='low')x=[...x].sort((a,b)=>a.price-b.price);if(sort==='high')x=[...x].sort((a,b)=>b.price-a.price);if(sort==='new')x=[...x].sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt));return x},[products,search,sort,selectedCategory,selectedCategoryData])
@@ -257,7 +234,7 @@ function Collections({products,onAdd,slides,categoryImages}:{products:Product[];
     <div className="collection-filter-options">
      {(mobileFilter==='sort'?sortOptions:[{value:'all',label:'All Categories'},...categoryOptions.map(option=>({value:option.id,label:option.title}))]).map(option=>{
       const selected=mobileFilter==='sort'?sort===option.value:selectedCategory===option.value
-      return <button type="button" key={option.value} aria-pressed={selected} className={selected?'selected':''} onClick={()=>{if(mobileFilter==='sort')setSort(option.value);else{setSelectedCategory(option.value);setSearchParams(current=>{const next=new URLSearchParams(current);if(option.value==='all')next.delete('category');else next.set('category',option.value);return next},{replace:true})}setMobileFilter(null)}}><span>{option.label}</span>{selected&&<Check aria-hidden="true"/>}</button>
+      return <button type="button" key={option.value} aria-pressed={selected} className={selected?'selected':''} onClick={()=>{if(mobileFilter==='sort')setSort(option.value);else setSearchParams(current=>{const next=new URLSearchParams(current);if(option.value==='all')next.delete('category');else next.set('category',option.value);return next},{replace:true});setMobileFilter(null)}}><span>{option.label}</span>{selected&&<Check aria-hidden="true"/>}</button>
      })}
     </div>
    </section>

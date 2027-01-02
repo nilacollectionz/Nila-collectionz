@@ -1,4 +1,4 @@
-import { COLLECTION_CATEGORIES } from './collection-categories'
+import { COLLECTION_CATEGORIES, getProductCategoryId } from './collection-categories'
 import { POLICY_DEFINITIONS } from './policy-content'
 
 const canonicalOrigin = 'https://nilacollectionz.in'
@@ -43,14 +43,7 @@ const absoluteUrl = (value: string) => {
 const jsonSafe = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
 
 function getProductCategory(product: SeoProduct) {
- if (product.category && COLLECTION_CATEGORIES.some(category => category.id === product.category)) return product.category
- const details = `${product.name} ${product.slug} ${product.fabricDetails || ''}`.toLowerCase()
- if (/\b(kachi|kacchi)\b/.test(details)) return 'kachi-cotton'
- if (/\b(mul|mull)\b/.test(details)) return 'mul-cotton'
- if (/\b(sungadi|sungudi)\b/.test(details)) return 'sungadi-cotton'
- if (/\b(khadi|khaddar)\b/.test(details)) return 'khadi-cotton'
- if (/\btissue\b/.test(details)) return 'tissue'
- return product.category
+ return getProductCategoryId(product)
 }
 
 function setMeta(attribute: 'name' | 'property', key: string, value: string) {
